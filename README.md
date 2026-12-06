@@ -17,11 +17,11 @@ Press `i` for the iOS simulator, `a` for Android, or `w` for web.
 
 | Path | What it is |
 | --- | --- |
-| `src/app/(tabs)/index.tsx` | Chat list: filters, story rings, friend emojis, new-chat button |
+| `src/app/(tabs)/index.tsx` | Chats: stories row and the chat list |
 | `src/app/(tabs)/discover.tsx` | Discover: full-screen For You feed and Browse (search, quick add) |
-| `src/app/(tabs)/me.tsx` | Your profile and the ranked 1–8 Best Friends list |
+| `src/app/(tabs)/me.tsx` | Your profile and the ranked best friends list (up to 8) |
 | `src/app/chat/[id].tsx` | Conversation |
-| `src/app/persona/[id].tsx` | Friend profile: photo header, chips, actions, cards |
+| `src/app/persona/[id].tsx` | Friend profile |
 | `src/app/story/[id].tsx` | Story viewer |
 | `src/data/personas.ts` | The cast: who they are, how they text, starters, stories, photos |
 | `src/store/peek.ts` | Friends, threads, streaks (Zustand, persisted) |
@@ -31,22 +31,22 @@ Press `i` for the iOS simulator, `a` for Android, or `w` for web.
 
 ## Design
 
-The UI follows Snapchat's and TikTok's real dark screens (App Store screenshots and annotated captures of the chat list, add-friends, profile and feed), not a generic dark theme:
+The model is TikTok's dark UI: as little as possible.
 
-- Near-black page (`Colors.bg`) with content grouped in rounded cards (`Colors.card`). Feed and stories are true black.
-- One brand color (`Colors.accent`) for the primary action and "new" state; one semantic color (`Colors.chat`) for incoming messages.
-- Fully rounded controls: pill buttons, pill search field, circle icon buttons. The one primary nav action is an accent circle.
-- System type at medium and semibold. Section headers are title case above a card; caps are only for chat sender labels.
-- Chat list rows show a status word, not a preview, with streak and friend emoji on the right and a Reply pill when unread.
-- Chat has no bubbles: a colored rule and a caps sender label.
-- A friend's profile opens on their photo, with the avatar and name on its lower edge.
-- No blur, glows or entrance animations. Gradients only as scrims over photos.
+- Black page, white type, gray for everything secondary. No cards, borders, separators, chips or floating buttons.
+- One accent, mint (`Colors.accent`), used for the primary button, your own chat bubbles and unread dots. Nothing else.
+- Buttons are small-radius rectangles with a label. Icons are plain, with no circle behind them.
+- System type. Bold only for names, numbers and titles.
+- No emoji in the interface. Streaks are a small flame and a number.
+- Chats: stories row, then rows with a message preview and an unread dot. Chat uses bubbles.
+- Profiles: centered avatar, name, one gray line, action buttons, bio, edge-to-edge story grid.
+- Discover: full-bleed For You feed with a right-hand action rail, and a flat Browse list.
 
 Tokens and rules live in `src/constants/theme.ts`.
 
 ## The cast
 
-`src/data/personas.ts`. Each person has a `bio` (who they are), a `voice` (how they text, read only by the reply engine), a `greeting` and `starters`. Write them as specific people with a job and a city, not as mascots: no slogans, no hype, no emoji unless that is how the person texts.
+`src/data/personas.ts`. First names only. Each person has a one-line `tagline` (shown as their bio), plus a `bio` and `voice` that only the reply engine reads. Keep them plain: no slogans, no bits, no emoji unless that is how the person texts.
 
 ## Replies
 

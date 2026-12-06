@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { Gutter, NavHeight, Type } from '@/constants/theme';
+import { NavHeight, Type } from '@/constants/theme';
 
 /** Flat nav bar: actions left and right, title optically centered regardless of their widths. */
 export function NavBar({ title, left, right }: { title?: string; left?: ReactNode; right?: ReactNode }) {
@@ -26,7 +26,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: Gutter - 4,
+    paddingHorizontal: 8,
   },
   titleWrap: { position: 'absolute', left: 104, right: 104, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
   side: { flexDirection: 'row', alignItems: 'center', gap: 8 },

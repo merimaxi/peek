@@ -8,14 +8,12 @@ import { CircleButton } from '@/components/CircleButton';
 import { Icon } from '@/components/Icon';
 import { Tap } from '@/components/Tap';
 import { TypingDots } from '@/components/TypingDots';
-import { Colors, Font, Gutter, hairline, inputReset, NavHeight, Type } from '@/constants/theme';
+import { Colors, Font, Gutter, inputReset, NavHeight, Type } from '@/constants/theme';
 import { avatarUri, getPersona, type Persona } from '@/data/personas';
 import { goBack } from '@/lib/nav';
 import { usePeek, type Message } from '@/store/peek';
 
 const EMPTY: Message[] = [];
-/** Sender colors: you are the brand color, friends are chat blue. */
-const lineColor = (from: Message['from']) => (from === 'me' ? Colors.accent : Colors.chat);
 
 export default function ChatScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -61,19 +59,24 @@ export default function ChatScreen() {
       style={[styles.screen, { paddingTop: insets.top }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View style={styles.header}>
-        <CircleButton icon="back" label="Back" bare onPress={goBack} />
+        <CircleButton icon="back" label="Back" onPress={goBack} />
         <Tap style={styles.who} onPress={openProfile} accessibilityLabel={`${persona.name}'s profile`}>
           <Avatar uri={avatarUri(persona)} size={36} />
           <View style={{ flexShrink: 1 }}>
             <Text style={Type.name} numberOfLines={1}>
               {persona.name}
             </Text>
-            <Text style={[Type.sub, { fontSize: 12 }, typing && { color: Colors.chat }]} numberOfLines={1}>
+            <Text style={[Type.sub, { fontSize: 12.5 }]} numberOfLines={1}>
               {typing ? 'Typing…' : `${persona.role} · AI`}
             </Text>
           </View>
         </Tap>
-        {streak > 0 && <Text style={[Type.name, styles.streak]}>{streak}🔥</Text>}
+        {streak > 0 && (
+          <View style={styles.streak}>
+            <Icon name="flame" size={14} color={Colors.text2} />
+            <Text style={Type.sub}>{streak}</Text>
+          </View>
+        )}
       </View>
 
       <FlatList
@@ -90,7 +93,7 @@ export default function ChatScreen() {
         ListFooterComponent={<Intro persona={persona} />}
         renderItem={({ item, index }) => (
           // In an inverted list, index + 1 is the message visually above.
-          <Line message={item} name={first} startsGroup={data[index + 1]?.from !== item.from} />
+          <Bubble message={item} startsGroup={data[index + 1]?.from !== item.from} />
         )}
       />
 
@@ -114,7 +117,7 @@ export default function ChatScreen() {
           <TextInput
             value={draft}
             onChangeText={setDraft}
-            placeholder="Send a chat"
+            placeholder="Message…"
             placeholderTextColor={Colors.text3}
             style={[styles.input, inputReset]}
             // Web textareas swallow Return, so the composer is single-line there.
@@ -141,39 +144,31 @@ export default function ChatScreen() {
 function Intro({ persona: p }: { persona: Persona }) {
   return (
     <View style={styles.intro}>
-      <Avatar uri={avatarUri(p)} size={76} />
-      <Text style={[Type.h1, { fontSize: 20, marginTop: 8 }]}>{p.name}</Text>
-      <Text style={[Type.sub, { textAlign: 'center' }]}>{p.tagline}</Text>
-      <Text style={[Type.label, { marginTop: 18 }]}>Today</Text>
+      <Avatar uri={avatarUri(p)} size={80} />
+      <Text style={[Type.h1, { fontSize: 20, marginTop: 10 }]}>{p.name}</Text>
+      <Text style={Type.sub}>
+        {p.role} · {p.city} · AI
+      </Text>
     </View>
   );
 }
 
-/** One message: no bubble, just a colored rule and the text, with a sender label per group. */
-function Line({ message, name, startsGroup }: { message: Message; name: string; startsGroup: boolean }) {
-  const color = lineColor(message.from);
+/** One message in a bubble: yours on the right in the accent, theirs on the left in gray. */
+function Bubble({ message, startsGroup }: { message: Message; startsGroup: boolean }) {
+  const mine = message.from === 'me';
   return (
-    <View style={startsGroup ? styles.group : styles.follow}>
-      {startsGroup && <Text style={[Type.label, styles.sender, { color }]}>{message.from === 'me' ? 'Me' : name}</Text>}
-      <View style={styles.line}>
-        <View style={[styles.rule, { backgroundColor: color }]} />
-        <Text style={[Type.body, styles.lineText]} selectable>
-          {message.text}
-        </Text>
-      </View>
+    <View style={[styles.bubble, mine ? styles.mine : styles.theirs, { marginTop: startsGroup ? 10 : 3 }]}>
+      <Text style={[Type.body, mine && { color: Colors.onAccent }]} selectable>
+        {message.text}
+      </Text>
     </View>
   );
 }
 
 function Typing({ name }: { name: string }) {
   return (
-    <View style={styles.group} accessibilityLabel={`${name} is typing`}>
-      <View style={styles.line}>
-        <View style={[styles.rule, { backgroundColor: Colors.chat }]} />
-        <View style={{ paddingVertical: 2 }}>
-          <TypingDots color={Colors.chat} />
-        </View>
-      </View>
+    <View style={[styles.bubble, styles.theirs, styles.typing]} accessibilityLabel={`${name} is typing`}>
+      <TypingDots color={Colors.text2} />
     </View>
   );
 }
@@ -181,7 +176,7 @@ function Typing({ name }: { name: string }) {
 function Failed({ name, onRetry }: { name: string; onRetry: () => void }) {
   return (
     <Tap style={styles.failed} onPress={onRetry} accessibilityLabel="Retry">
-      <Text style={[Type.sub, { color: Colors.text2 }]}>
+      <Text style={Type.sub}>
         Couldn’t reach {name}. <Text style={{ color: Colors.text, fontWeight: '600' }}>Tap to retry</Text>
       </Text>
     </Tap>
@@ -191,31 +186,20 @@ function Failed({ name, onRetry }: { name: string; onRetry: () => void }) {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
   missing: { alignItems: 'center', justifyContent: 'center', gap: 16 },
-  header: {
-    height: NavHeight,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingLeft: 6,
-    paddingRight: Gutter,
-    borderBottomWidth: hairline,
-    borderBottomColor: Colors.line,
-  },
+  header: { height: NavHeight, flexDirection: 'row', alignItems: 'center', gap: 4, paddingLeft: 4, paddingRight: Gutter },
   who: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  streak: { fontSize: 15, fontWeight: '600' },
-  list: { paddingTop: 12, paddingBottom: 8 },
-  intro: { alignItems: 'center', gap: 3, paddingTop: 28, paddingBottom: 4, paddingHorizontal: 48 },
-  group: { marginTop: 14 },
-  follow: { marginTop: 5 },
-  sender: { marginLeft: Gutter, marginBottom: 4 },
-  line: { flexDirection: 'row', paddingHorizontal: Gutter },
-  rule: { width: 2, borderRadius: 1, marginRight: 10 },
-  lineText: { flex: 1, paddingVertical: 2 },
-  failed: { paddingHorizontal: Gutter, paddingTop: 14 },
+  streak: { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  list: { paddingTop: 12, paddingBottom: 8, paddingHorizontal: Gutter - 4 },
+  intro: { alignItems: 'center', gap: 2, paddingTop: 28, paddingBottom: 20 },
+  bubble: { maxWidth: '78%', paddingHorizontal: 14, paddingVertical: 9, borderRadius: 20 },
+  mine: { alignSelf: 'flex-end', backgroundColor: Colors.accent },
+  theirs: { alignSelf: 'flex-start', backgroundColor: Colors.fillHi },
+  typing: { marginTop: 10, paddingVertical: 14 },
+  failed: { paddingTop: 12, paddingHorizontal: 4 },
   startersWrap: { flexGrow: 0 },
   starters: { paddingHorizontal: Gutter - 4, gap: 8, paddingVertical: 8 },
   starter: { height: 36, paddingHorizontal: 14, borderRadius: 18, backgroundColor: Colors.fill, justifyContent: 'center' },
-  starterText: { color: Colors.text, fontSize: 14.5, fontWeight: '500' },
+  starterText: { color: Colors.text, fontSize: 14.5 },
   composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingHorizontal: Gutter - 4, paddingTop: 8 },
   inputWrap: { flex: 1, minHeight: 40, justifyContent: 'center', backgroundColor: Colors.fill, borderRadius: 20, paddingHorizontal: 16 },
   input: { fontFamily: Font, color: Colors.text, fontSize: 16, letterSpacing: -0.2, maxHeight: 120, paddingVertical: 9 },

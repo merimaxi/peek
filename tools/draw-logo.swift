@@ -1,7 +1,7 @@
 import AppKit
 
 // Peek mark: a head peeking up over the bottom edge, two eyes looking up at you.
-let accent = NSColor(srgbRed: 0xC8/255.0, green: 0xFF/255.0, blue: 0x2D/255.0, alpha: 1)
+let accent = NSColor(srgbRed: 0x6F/255.0, green: 0xF0/255.0, blue: 0xC2/255.0, alpha: 1)
 let ink = NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
 
 enum Mode { case icon, tile, foreground, mono }

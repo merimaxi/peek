@@ -2,24 +2,22 @@ import { StyleSheet, Text, type StyleProp, type ViewStyle } from 'react-native';
 
 import { Colors, Type } from '@/constants/theme';
 
-import { Icon, type IconName } from './Icon';
 import { Tap } from './Tap';
 
 type Props = {
   title: string;
   onPress?: () => void;
-  icon?: IconName;
-  /** primary = brand fill, secondary = gray fill, light = white fill (for use over photos). */
-  variant?: 'primary' | 'secondary' | 'light';
-  /** pill = compact inline action (Add), block = full-height action. Both are fully rounded. */
-  size?: 'pill' | 'block';
+  /** primary = accent fill, secondary = gray fill. */
+  variant?: 'primary' | 'secondary';
+  /** small = inline action in a row (Add), block = full-height action. */
+  size?: 'small' | 'block';
   /** Set to 'none' when the action fires its own haptic (adding a friend). */
   haptics?: 'tap' | 'none';
   style?: StyleProp<ViewStyle>;
 };
 
-export function Button({ title, onPress, icon, variant = 'primary', size = 'block', haptics = 'tap', style }: Props) {
-  const fg = variant === 'secondary' ? Colors.text : Colors.onAccent;
+/** A small-radius rectangle with a label. No icons, no pills. */
+export function Button({ title, onPress, variant = 'primary', size = 'block', haptics = 'tap', style }: Props) {
   return (
     <Tap
       haptics={haptics}
@@ -27,18 +25,17 @@ export function Button({ title, onPress, icon, variant = 'primary', size = 'bloc
       accessibilityRole="button"
       accessibilityLabel={title}
       style={[styles.base, styles[size], styles[variant], style]}>
-      {icon && <Icon name={icon} size={size === 'pill' ? 15 : 17} color={fg} />}
-      <Text style={[Type.button, size === 'pill' && styles.pillText, { color: fg }]}>{title}</Text>
+      <Text style={[Type.button, size === 'small' && { fontSize: 14 }, { color: variant === 'primary' ? Colors.onAccent : Colors.text }]}>
+        {title}
+      </Text>
     </Tap>
   );
 }
 
 const styles = StyleSheet.create({
-  base: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
-  block: { height: 44, borderRadius: 22, paddingHorizontal: 20 },
-  pill: { height: 34, borderRadius: 17, paddingHorizontal: 14, gap: 5 },
-  pillText: { fontSize: 14.5 },
+  base: { alignItems: 'center', justifyContent: 'center' },
+  block: { height: 44, borderRadius: 8, paddingHorizontal: 20 },
+  small: { height: 32, minWidth: 84, borderRadius: 6, paddingHorizontal: 14 },
   primary: { backgroundColor: Colors.accent },
   secondary: { backgroundColor: Colors.fillHi },
-  light: { backgroundColor: Colors.text },
 });

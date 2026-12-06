@@ -109,7 +109,7 @@ export const usePeek = create<PeekState>()(
       };
     },
     {
-      name: 'peek-store-v4',
+      name: 'peek-store-v5',
       storage: createJSONStorage(() => AsyncStorage),
       partialize: ({ typing: _typing, failed: _failed, ...rest }) => rest,
     },
@@ -127,9 +127,6 @@ export function rankBestFriends(friends: string[], threads: Record<string, Messa
   const score = (id: string) => (threads[id] ?? []).filter((m) => m.from === 'me').length * 3 + (streaks[id] ?? 0);
   return [...friends].sort((a, b) => score(b) - score(a)).slice(0, BEST_FRIEND_SLOTS);
 }
-
-/** Friend emoji, Snapchat style: gold heart for your #1, a smile for the rest of the list. */
-export const friendEmoji = (rank: number) => (rank === 0 ? '💛' : rank > 0 ? '😊' : '');
 
 export const lastMessage = (thread: Message[] | undefined) => thread?.[thread.length - 1];
 

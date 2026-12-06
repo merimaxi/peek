@@ -7,7 +7,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Avatar } from '@/components/Avatar';
 import { Button } from '@/components/Button';
-import { Card, CardRule, SectionTitle } from '@/components/Card';
 import { Icon, type IconName } from '@/components/Icon';
 import { Tap } from '@/components/Tap';
 import { Colors, Font, Gutter, inputReset, NavHeight, Type } from '@/constants/theme';
@@ -104,22 +103,13 @@ function FeedPage({ persona: p, height }: { persona: Persona; height: number }) 
       </View>
 
       <View style={styles.caption}>
-        <View style={styles.captionTop}>
-          <Tap onPress={() => openProfile(p.id)} style={{ flexShrink: 1 }}>
-            <Text style={[Type.h1, styles.shadow]} numberOfLines={1}>
-              {p.name}
-            </Text>
-          </Tap>
-          {added ? (
-            <Button title="Chat" size="pill" variant="light" onPress={() => openChat(p.id)} />
-          ) : (
-            <Button title="Add" icon="add" size="pill" haptics="none" onPress={() => addFriend(p.id)} />
-          )}
-        </View>
+        <Tap onPress={() => openProfile(p.id)} style={{ alignSelf: 'flex-start' }}>
+          <Text style={[Type.name, styles.captionName, styles.shadow]}>{p.name}</Text>
+        </Tap>
         <Text style={[Type.sub, styles.captionRole, styles.shadow]}>
           {p.role} · {p.city} · AI
         </Text>
-        <Text style={[Type.body, styles.shadow]} numberOfLines={3}>
+        <Text style={[Type.body, styles.captionBio, styles.shadow]} numberOfLines={2}>
           {p.tagline}
         </Text>
       </View>
@@ -130,7 +120,7 @@ function FeedPage({ persona: p, height }: { persona: Persona; height: number }) 
 function RailAction({ icon, label, onPress }: { icon: IconName; label: string; onPress?: () => void }) {
   return (
     <Tap onPress={onPress} style={styles.railAction} hitSlop={6} accessibilityLabel={label}>
-      <Icon name={icon} size={32} />
+      <Icon name={icon} size={30} />
       <Text style={[Type.tab, styles.railLabel, styles.shadow]}>{label}</Text>
     </Tap>
   );
@@ -171,30 +161,21 @@ function Browse({ topInset }: { topInset: number }) {
           keyboardAppearance="dark"
         />
       </View>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips} keyboardShouldPersistTaps="handled">
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.cats} keyboardShouldPersistTaps="handled">
         {CATEGORIES.map((c) => {
           const active = c === category;
           return (
-            <Tap key={c} feedback="none" haptics="select" onPress={() => setCategory(c)} style={[styles.chip, active && styles.chipOn]}>
-              <Text style={[Type.button, styles.chipText, active && { color: Colors.bg }]}>{c}</Text>
+            <Tap key={c} feedback="none" haptics="select" onPress={() => setCategory(c)} hitSlop={8}>
+              <Text style={[Type.button, !active && { color: Colors.text2, fontWeight: '500' }]}>{c}</Text>
             </Tap>
           );
         })}
       </ScrollView>
 
-      <SectionTitle title={category === 'All' && !query ? 'Quick add' : 'Results'} note={`${results.length}`} />
-      {results.length > 0 ? (
-        <Card>
-          {results.map((p, i) => (
-            <View key={p.id}>
-              {i > 0 && <CardRule inset={12 + 48 + 12} />}
-              <PersonRow persona={p} />
-            </View>
-          ))}
-        </Card>
-      ) : (
-        <Text style={[Type.body, styles.none]}>No one matches{query ? ` “${query}”` : ''}.</Text>
-      )}
+      {results.map((p) => (
+        <PersonRow key={p.id} persona={p} />
+      ))}
+      {results.length === 0 && <Text style={[Type.sub, styles.none]}>No one matches{query ? ` “${query}”` : ''}.</Text>}
     </ScrollView>
   );
 }
@@ -214,9 +195,9 @@ function PersonRow({ persona: p }: { persona: Persona }) {
         </Text>
       </View>
       {added ? (
-        <Button title="Chat" size="pill" variant="secondary" onPress={() => openChat(p.id)} />
+        <Button title="Message" size="small" variant="secondary" onPress={() => openChat(p.id)} />
       ) : (
-        <Button title="Add" icon="addPerson" size="pill" haptics="none" onPress={() => addFriend(p.id)} />
+        <Button title="Add" size="small" haptics="none" onPress={() => addFriend(p.id)} />
       )}
     </Tap>
   );
@@ -224,12 +205,12 @@ function PersonRow({ persona: p }: { persona: Persona }) {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
-  feed: { flex: 1, backgroundColor: Colors.black },
+  feed: { flex: 1, backgroundColor: Colors.bg },
 
   tabs: { position: 'absolute', top: 0, left: 0, right: 0 },
   tabsRow: { height: NavHeight, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 22 },
   tab: { alignItems: 'center', gap: 5, paddingTop: 7 },
-  tabText: { fontSize: 17, fontWeight: '700', textShadowColor: 'rgba(0,0,0,0.35)', textShadowRadius: 4 },
+  tabText: { fontSize: 16.5, fontWeight: '700', textShadowColor: 'rgba(0,0,0,0.35)', textShadowRadius: 4 },
   tabTextOff: { color: 'rgba(255,255,255,0.62)', fontWeight: '600' },
   underline: { width: 26, height: 2.5, borderRadius: 2, backgroundColor: Colors.text },
   searchBtn: { position: 'absolute', right: Gutter, bottom: 0, height: NavHeight, justifyContent: 'center' },
@@ -254,27 +235,25 @@ const styles = StyleSheet.create({
   railAction: { alignItems: 'center', gap: 3 },
   railLabel: { fontSize: 12, fontWeight: '600' },
 
-  caption: { position: 'absolute', left: Gutter, right: 78, bottom: 22, gap: 5 },
-  captionTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  captionRole: { color: 'rgba(255,255,255,0.85)', fontSize: 14, fontWeight: '500', marginBottom: 2 },
+  caption: { position: 'absolute', left: Gutter, right: 84, bottom: 20, gap: 3 },
+  captionName: { fontSize: 17, fontWeight: '700' },
+  captionRole: { color: 'rgba(255,255,255,0.8)' },
+  captionBio: { fontSize: 15, marginTop: 3 },
 
   search: {
-    height: 42,
+    height: 40,
     marginHorizontal: Gutter,
     marginTop: 6,
-    borderRadius: 21,
+    borderRadius: 8,
     backgroundColor: Colors.fill,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
   },
   searchInput: { flex: 1, height: '100%', fontFamily: Font, color: Colors.text, fontSize: 16, letterSpacing: -0.2 },
-  chips: { paddingHorizontal: Gutter, gap: 8, paddingTop: 12 },
-  chip: { height: 34, paddingHorizontal: 14, borderRadius: 17, backgroundColor: Colors.fill, justifyContent: 'center' },
-  chipOn: { backgroundColor: Colors.text },
-  chipText: { fontSize: 14.5 },
-  row: { height: 68, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12 },
+  cats: { paddingHorizontal: Gutter, gap: 22, paddingTop: 16, paddingBottom: 10 },
+  row: { height: 68, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: Gutter },
   rowBody: { flex: 1, gap: 2 },
-  none: { color: Colors.text2, textAlign: 'center', paddingTop: 32 },
+  none: { textAlign: 'center', paddingTop: 40 },
 });

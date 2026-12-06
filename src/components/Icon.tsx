@@ -28,6 +28,10 @@ const ICONS = {
   share: { ios: 'arrowshape.turn.up.right.fill', android: 'share', web: 'share' },
   bell: { ios: 'bell.fill', android: 'notifications', web: 'notifications' },
   lock: { ios: 'lock.fill', android: 'lock', web: 'lock' },
+  chatsLine: { ios: 'message', android: 'chat_bubble', web: 'chat_bubble' },
+  discoverLine: { ios: 'person.2', android: 'group', web: 'group' },
+  meLine: { ios: 'person', android: 'person', web: 'person' },
+  flame: { ios: 'flame.fill', android: 'local_fire_department', web: 'local_fire_department' },
   compose: { ios: 'square.and.pencil', android: 'edit_square', web: 'edit_square' },
   chatLine: { ios: 'bubble.left', android: 'chat_bubble', web: 'chat_bubble' },
 } as const satisfies Record<string, SymbolViewProps['name']>;
@@ -35,5 +39,5 @@ const ICONS = {
 export type IconName = keyof typeof ICONS;
 
 export function Icon({ name, size = 22, color = Colors.text }: { name: IconName; size?: number; color?: string }) {
-  return <SymbolView name={ICONS[name]} size={size} tintColor={color} weight="semibold" />;
+  return <SymbolView name={ICONS[name]} size={size} tintColor={color} weight="medium" />;
 }

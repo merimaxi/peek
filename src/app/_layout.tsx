@@ -6,7 +6,7 @@ import { useEffect } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { Colors } from '@/constants/theme';
-import { avatarUri, coverUri, heroUri, PERSONAS } from '@/data/personas';
+import { avatarUri, coverUri, PERSONAS } from '@/data/personas';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -19,7 +19,7 @@ export default function RootLayout() {
   useEffect(() => {
     SplashScreen.hideAsync();
     // Warm the image cache so faces are already there when a screen opens.
-    Image.prefetch([...PERSONAS.map(avatarUri), ...PERSONAS.map(coverUri), ...PERSONAS.map(heroUri)]);
+    Image.prefetch([...PERSONAS.map(avatarUri), ...PERSONAS.map(coverUri)]);
   }, []);
 
   return (

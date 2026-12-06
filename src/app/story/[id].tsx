@@ -174,7 +174,7 @@ export default function StoryScreen() {
               <Text style={[Type.name, styles.shadow]}>{persona.name}</Text>
               <Text style={[Type.sub, styles.shadow, { color: 'rgba(255,255,255,0.8)' }]}>{story.kicker}</Text>
               <View style={{ flex: 1 }} pointerEvents="none" />
-              <CircleButton icon="close" label="Close story" bare onPress={close} />
+              <CircleButton icon="close" label="Close story" onPress={close} />
             </View>
           </View>
 
@@ -222,8 +222,8 @@ function ProgressFill({ progress }: { progress: SharedValue<number> }) {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  backdrop: { backgroundColor: Colors.black },
-  card: { flex: 1, backgroundColor: Colors.black, overflow: 'hidden' },
+  backdrop: { backgroundColor: Colors.bg },
+  card: { flex: 1, backgroundColor: Colors.bg, overflow: 'hidden' },
   missing: { alignItems: 'center', justifyContent: 'center' },
   scrimTop: { position: 'absolute', top: 0, left: 0, right: 0, height: 170 },
   scrimBottom: { position: 'absolute', bottom: 0, left: 0, right: 0, height: 190 },

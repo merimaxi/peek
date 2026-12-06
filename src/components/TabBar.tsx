@@ -8,13 +8,13 @@ import { usePeek } from '@/store/peek';
 import { Icon, type IconName } from './Icon';
 import { Tap } from './Tap';
 
-const TABS: Record<string, { icon: IconName; label: string }> = {
-  index: { icon: 'chats', label: 'Chats' },
-  discover: { icon: 'discover', label: 'Discover' },
-  me: { icon: 'me', label: 'Me' },
+const TABS: Record<string, { icon: IconName; off: IconName; label: string }> = {
+  index: { icon: 'chats', off: 'chatsLine', label: 'Chats' },
+  discover: { icon: 'discover', off: 'discoverLine', label: 'Discover' },
+  me: { icon: 'me', off: 'meLine', label: 'Me' },
 };
 
-/** Flat, full-width tab bar: icon, tiny label, white when active. */
+/** Flat, full-width tab bar: outline icon and tiny label, filled and white when active. */
 export function TabBar({ state, emitter, navigateToTab }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
   const unread = usePeek((s) => Object.values(s.unread).reduce((a, b) => a + (b ?? 0), 0));
@@ -25,7 +25,7 @@ export function TabBar({ state, emitter, navigateToTab }: BottomTabBarProps) {
         const tab = TABS[route.name];
         if (!tab) return null;
         const focused = state.index === i;
-        const color = focused ? Colors.text : Colors.text3;
+        const color = focused ? Colors.text : Colors.text2;
         return (
           <Tap
             key={route.key}
@@ -40,7 +40,7 @@ export function TabBar({ state, emitter, navigateToTab }: BottomTabBarProps) {
               if (!focused && !event.defaultPrevented) navigateToTab(route.key);
             }}>
             <View>
-              <Icon name={tab.icon} size={25} color={color} />
+              <Icon name={focused ? tab.icon : tab.off} size={25} color={color} />
               {route.name === 'index' && unread > 0 && (
                 <View style={styles.badge}>
                   <Text style={styles.badgeText}>{unread}</Text>
