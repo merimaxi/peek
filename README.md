@@ -1,56 +1,85 @@
-# Welcome to your Expo app 👋
+# Peek
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+AI friends that feel like people. Add someone who holds you to things, someone who explains things, a cook, a strength coach, and text them like anyone else.
 
-## Get started
+Built with Expo (SDK 58), Expo Router and TypeScript.
 
-1. Install dependencies
-
-   ```bash
-   npm install
-   ```
-
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+## Run
 
 ```bash
-npm run reset-project
+npm install
+npx expo start
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+Press `i` for the iOS simulator, `a` for Android, or `w` for web.
 
-### Other setup steps
+## Layout
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+| Path | What it is |
+| --- | --- |
+| `src/app/(tabs)/index.tsx` | Chat list: filters, story rings, friend emojis, new-chat button |
+| `src/app/(tabs)/discover.tsx` | Discover: full-screen For You feed and Browse (search, quick add) |
+| `src/app/(tabs)/me.tsx` | Your profile and the ranked 1–8 Best Friends list |
+| `src/app/chat/[id].tsx` | Conversation |
+| `src/app/persona/[id].tsx` | Friend profile: photo header, chips, actions, cards |
+| `src/app/story/[id].tsx` | Story viewer |
+| `src/data/personas.ts` | The cast: who they are, how they text, starters, stories, photos |
+| `src/store/peek.ts` | Friends, threads, streaks (Zustand, persisted) |
+| `src/app/api/chat+api.ts` | Server route that gets each reply from the Claude Code binary |
+| `src/lib/ai.ts` | Client side of the reply engine |
+| `src/constants/theme.ts` | Design tokens and the rules of the system |
 
-## Learn more
+## Design
 
-To learn more about developing your project with Expo, look at the following resources:
+The UI follows Snapchat's and TikTok's real dark screens (App Store screenshots and annotated captures of the chat list, add-friends, profile and feed), not a generic dark theme:
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+- Near-black page (`Colors.bg`) with content grouped in rounded cards (`Colors.card`). Feed and stories are true black.
+- One brand color (`Colors.accent`) for the primary action and "new" state; one semantic color (`Colors.chat`) for incoming messages.
+- Fully rounded controls: pill buttons, pill search field, circle icon buttons. The one primary nav action is an accent circle.
+- System type at medium and semibold. Section headers are title case above a card; caps are only for chat sender labels.
+- Chat list rows show a status word, not a preview, with streak and friend emoji on the right and a Reply pill when unread.
+- Chat has no bubbles: a colored rule and a caps sender label.
+- A friend's profile opens on their photo, with the avatar and name on its lower edge.
+- No blur, glows or entrance animations. Gradients only as scrims over photos.
 
-## Join the community
+Tokens and rules live in `src/constants/theme.ts`.
 
-Join our community of developers creating universal apps.
+## The cast
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+`src/data/personas.ts`. Each person has a `bio` (who they are), a `voice` (how they text, read only by the reply engine), a `greeting` and `starters`. Write them as specific people with a job and a city, not as mascots: no slogans, no hype, no emoji unless that is how the person texts.
+
+## Replies
+
+Chats are answered by a server route, `src/app/api/chat+api.ts`. For now each reply is one headless run of the Claude Code binary on the machine running the dev server (`claude -p`), under whatever account that binary is signed in to. The run has no tools, no MCP servers, no skills and an empty working directory, so text from the phone can only produce a reply.
+
+1. Sign the binary in once: `claude auth login`. If `claude` is not on your PATH, the route also finds the copy bundled with the Claude desktop app (`~/Library/Application Support/Claude/claude-code/<version>/<build>/claude.app/Contents/MacOS/claude`), or set `PEEK_CLAUDE_BIN`.
+2. Run `npx expo start`.
+
+`PEEK_MODEL` picks the model (default `sonnet`; any alias or id the binary accepts).
+
+Where the app looks for the route:
+
+- Web: same origin.
+- Device, development build: the dev server.
+- Device, release build: `EXPO_PUBLIC_PEEK_API_URL` (set in `.env.local` at build time).
+
+Until the binary is signed in the route answers 503 and the app falls back to a tiny on-device demo script, so the UI stays usable. Any other failure shows "Couldn't reach …  Tap to retry" instead of faking a reply.
+
+This engine is for development on your own machine. It cannot serve real users: before launch, replace it with a hosted route that calls the Claude API.
+
+## Feel
+
+- `src/components/Tap.tsx` is the only pressable: feedback on touch-down, a haptic on every press.
+- `src/lib/haptics.ts` is the haptic vocabulary (tap, select, send, receive, success, grab).
+- Stories: tap to advance, tap the left third to go back, hold to pause, drag down to dismiss.
+- Chats: swipe right from anywhere to go back.
+- Judge speed on a release build (`npx expo run:ios --configuration Release --device`); development builds are several times slower.
+
+## Logo
+
+`tools/draw-logo.swift` draws the mark and exports every icon size: `swift tools/draw-logo.swift assets/images`.
+
+## Before launch
+
+- Persona photos are Unsplash placeholders of real people. Replace them with generated or licensed portraits.
+- Replace the Claude Code reply engine with a hosted route on the Claude API, with rate limiting and auth.

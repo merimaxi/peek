@@ -1,0 +1,39 @@
+import { SymbolView, type SymbolViewProps } from 'expo-symbols';
+
+import { Colors } from '@/constants/theme';
+
+/** One name per icon, mapped to SF Symbols on iOS and Material Symbols elsewhere. */
+const ICONS = {
+  chats: { ios: 'message.fill', android: 'chat_bubble', web: 'chat_bubble' },
+  discover: { ios: 'person.2.fill', android: 'group', web: 'group' },
+  me: { ios: 'person.fill', android: 'person', web: 'person' },
+  search: { ios: 'magnifyingglass', android: 'search', web: 'search' },
+  add: { ios: 'plus', android: 'add', web: 'add' },
+  addPerson: { ios: 'person.fill.badge.plus', android: 'person_add', web: 'person_add' },
+  close: { ios: 'xmark', android: 'close', web: 'close' },
+  back: { ios: 'chevron.left', android: 'arrow_back_ios_new', web: 'arrow_back_ios_new' },
+  down: { ios: 'chevron.down', android: 'expand_more', web: 'expand_more' },
+  chevron: { ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' },
+  send: { ios: 'arrow.up', android: 'arrow_upward', web: 'arrow_upward' },
+  sent: { ios: 'arrow.up.right', android: 'north_east', web: 'north_east' },
+  camera: { ios: 'camera.fill', android: 'photo_camera', web: 'photo_camera' },
+  mic: { ios: 'mic.fill', android: 'mic', web: 'mic' },
+  call: { ios: 'phone.fill', android: 'call', web: 'call' },
+  video: { ios: 'video.fill', android: 'videocam', web: 'videocam' },
+  more: { ios: 'ellipsis', android: 'more_horiz', web: 'more_horiz' },
+  check: { ios: 'checkmark', android: 'check', web: 'check' },
+  settings: { ios: 'gearshape.fill', android: 'settings', web: 'settings' },
+  chat: { ios: 'bubble.left.fill', android: 'mode_comment', web: 'mode_comment' },
+  play: { ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' },
+  share: { ios: 'arrowshape.turn.up.right.fill', android: 'share', web: 'share' },
+  bell: { ios: 'bell.fill', android: 'notifications', web: 'notifications' },
+  lock: { ios: 'lock.fill', android: 'lock', web: 'lock' },
+  compose: { ios: 'square.and.pencil', android: 'edit_square', web: 'edit_square' },
+  chatLine: { ios: 'bubble.left', android: 'chat_bubble', web: 'chat_bubble' },
+} as const satisfies Record<string, SymbolViewProps['name']>;
+
+export type IconName = keyof typeof ICONS;
+
+export function Icon({ name, size = 22, color = Colors.text }: { name: IconName; size?: number; color?: string }) {
+  return <SymbolView name={ICONS[name]} size={size} tintColor={color} weight="semibold" />;
+}
