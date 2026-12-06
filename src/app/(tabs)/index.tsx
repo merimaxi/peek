@@ -5,12 +5,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Avatar } from '@/components/Avatar';
 import { Button } from '@/components/Button';
-import { CircleButton } from '@/components/CircleButton';
 import { Icon } from '@/components/Icon';
+import { IconButton } from '@/components/IconButton';
 import { Tap } from '@/components/Tap';
-import { Colors, Gutter, NavHeight, Type } from '@/constants/theme';
+import { Colors, Gutter, TabBarSpace, Type } from '@/constants/theme';
 import { avatarUri, getPersona, type Persona } from '@/data/personas';
-import { lastMessage, timeAgo, usePeek } from '@/store/peek';
+import { lastMessage, timeAgo, usePeek, type Message } from '@/store/peek';
 
 const openBrowse = () => router.navigate({ pathname: '/discover', params: { mode: 'browse' } });
 
@@ -30,18 +30,20 @@ export default function ChatsScreen() {
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
-      <View style={styles.header}>
-        <Text style={Type.h1}>Chats</Text>
-        <View style={styles.headerActions}>
-          <CircleButton icon="search" label="Search" onPress={openBrowse} />
-          <CircleButton icon="addPerson" label="Add friends" onPress={openBrowse} />
-        </View>
-      </View>
       <FlatList
         data={rows}
         keyExtractor={(p) => p.id}
         showsVerticalScrollIndicator={false}
-        ListHeaderComponent={rows.length > 0 ? <Stories personas={rows} /> : undefined}
+        contentContainerStyle={{ paddingBottom: insets.bottom + TabBarSpace }}
+        ListHeaderComponent={
+          <>
+            <View style={styles.header}>
+              <Text style={Type.large}>Chats</Text>
+              <IconButton icon="addPerson" label="Add friends" onPress={openBrowse} />
+            </View>
+            {rows.length > 0 && <Stories personas={rows} />}
+          </>
+        }
         renderItem={({ item }) => <ChatRow persona={item} />}
         ListEmptyComponent={<Empty />}
       />
@@ -63,8 +65,8 @@ function Stories({ personas }: { personas: Persona[] }) {
           style={styles.story}
           onPress={() => router.push({ pathname: '/story/[id]', params: { id: p.id } })}
           accessibilityLabel={`${p.name}'s story`}>
-          <Avatar uri={avatarUri(p)} size={56} ring={isSeen(p) ? 'seen' : 'new'} />
-          <Text style={[Type.sub, styles.storyName]} numberOfLines={1}>
+          <Avatar uri={avatarUri(p)} size={62} ring={isSeen(p) ? 'seen' : 'new'} />
+          <Text style={[Type.caption, !isSeen(p) && { color: Colors.text }]} numberOfLines={1}>
             {p.name}
           </Text>
         </Tap>
@@ -73,13 +75,19 @@ function Stories({ personas }: { personas: Persona[] }) {
   );
 }
 
+/** What the row says under the name. Once a chat has disappeared, only its status is left. */
+function previewOf(last: Message | undefined) {
+  if (!last) return 'Say hi';
+  if (last.hidden) return last.from === 'me' ? 'Opened' : 'Received';
+  const what = last.text || (last.media?.kind === 'video' ? 'Video' : 'Photo');
+  return last.from === 'me' ? `You: ${what}` : what;
+}
+
 function ChatRow({ persona: p }: { persona: Persona }) {
   const last = usePeek((s) => lastMessage(s.threads[p.id]));
   const unread = usePeek((s) => (s.unread[p.id] ?? 0) > 0);
   const streak = usePeek((s) => s.streaks[p.id] ?? 0);
   const typing = usePeek((s) => !!s.typing[p.id]);
-
-  const preview = typing ? 'Typing…' : last ? `${last.from === 'me' ? 'You: ' : ''}${last.text}` : 'Say hi';
 
   return (
     <Tap
@@ -87,32 +95,28 @@ function ChatRow({ persona: p }: { persona: Persona }) {
       style={styles.row}
       onPress={() => router.push({ pathname: '/chat/[id]', params: { id: p.id } })}
       accessibilityLabel={`${p.name}${unread ? ', unread' : ''}`}>
-      <Avatar uri={avatarUri(p)} size={52} />
+      <Avatar uri={avatarUri(p)} size={56} />
       <View style={styles.rowBody}>
-        <View style={styles.nameRow}>
-          <Text style={Type.name} numberOfLines={1}>
+        <View style={styles.line}>
+          <Text style={[Type.name, { flexShrink: 1 }]} numberOfLines={1}>
             {p.name}
           </Text>
           {streak > 0 && (
             <View style={styles.streak}>
-              <Icon name="flame" size={12} color={Colors.text2} />
-              <Text style={[Type.sub, { fontSize: 13 }]}>{streak}</Text>
+              <Icon name="flame" size={12} color={Colors.text3} />
+              <Text style={[Type.caption, { color: Colors.text3 }]}>{streak}</Text>
             </View>
           )}
+          <View style={{ flex: 1 }} />
+          {last && <Text style={[Type.caption, { color: Colors.text3 }]}>{timeAgo(last.at)}</Text>}
         </View>
-        <View style={styles.previewRow}>
-          <Text style={[Type.sub, styles.preview, unread && styles.previewNew]} numberOfLines={1}>
-            {preview}
+        <View style={styles.line}>
+          <Text style={[Type.sub, { flex: 1 }, unread && { color: Colors.text }]} numberOfLines={1}>
+            {typing ? 'typing…' : previewOf(last)}
           </Text>
-          {last && !typing && (
-            <Text style={[Type.sub, styles.time]} numberOfLines={1}>
-              {' · '}
-              {timeAgo(last.at)}
-            </Text>
-          )}
+          {unread && <View style={styles.dot} />}
         </View>
       </View>
-      {unread && <View style={styles.dot} />}
     </Tap>
   );
 }
@@ -120,8 +124,8 @@ function ChatRow({ persona: p }: { persona: Persona }) {
 function Empty() {
   return (
     <View style={styles.empty}>
-      <Text style={Type.name}>No chats yet</Text>
-      <Text style={[Type.sub, styles.emptyBody]}>Add someone to start talking.</Text>
+      <Text style={Type.title}>No chats yet</Text>
+      <Text style={[Type.sub, styles.emptyBody]}>Add someone and say hi.</Text>
       <Button title="Find people" onPress={() => router.navigate('/discover')} />
     </View>
   );
@@ -129,23 +133,17 @@ function Empty() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
-  header: { height: NavHeight, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: Gutter, paddingRight: 8 },
-  headerActions: { flexDirection: 'row', alignItems: 'center' },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: Gutter, paddingRight: 16, paddingTop: 8, paddingBottom: 6 },
 
-  stories: { paddingHorizontal: Gutter - 4, paddingTop: 10, paddingBottom: 14, gap: 12 },
-  story: { width: 66, alignItems: 'center', gap: 6 },
-  storyName: { fontSize: 12 },
+  stories: { paddingHorizontal: Gutter - 5, paddingTop: 12, paddingBottom: 18, gap: 10 },
+  story: { width: 76, alignItems: 'center', gap: 7 },
 
-  row: { height: 72, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: Gutter },
-  rowBody: { flex: 1, gap: 2 },
-  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  row: { height: 78, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: Gutter },
+  rowBody: { flex: 1, gap: 3 },
+  line: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   streak: { flexDirection: 'row', alignItems: 'center', gap: 2 },
-  previewRow: { flexDirection: 'row', alignItems: 'center' },
-  preview: { flexShrink: 1 },
-  time: { flexShrink: 0 },
-  previewNew: { color: Colors.text, fontWeight: '500' },
   dot: { width: 9, height: 9, borderRadius: 5, backgroundColor: Colors.accent },
 
-  empty: { alignItems: 'center', paddingTop: 120, gap: 4 },
-  emptyBody: { marginBottom: 20 },
+  empty: { alignItems: 'center', paddingTop: 140, gap: 6 },
+  emptyBody: { marginBottom: 22 },
 });

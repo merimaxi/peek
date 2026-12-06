@@ -7,7 +7,7 @@ import { Tap } from './Tap';
 type Props = {
   title: string;
   onPress?: () => void;
-  /** primary = accent fill, secondary = gray fill. */
+  /** primary = white, for the one thing to do. secondary = dark gray. */
   variant?: 'primary' | 'secondary';
   /** small = inline action in a row (Add), block = full-height action. */
   size?: 'small' | 'block';
@@ -16,7 +16,7 @@ type Props = {
   style?: StyleProp<ViewStyle>;
 };
 
-/** A small-radius rectangle with a label. No icons, no pills. */
+/** A pill with a label. */
 export function Button({ title, onPress, variant = 'primary', size = 'block', haptics = 'tap', style }: Props) {
   return (
     <Tap
@@ -25,7 +25,7 @@ export function Button({ title, onPress, variant = 'primary', size = 'block', ha
       accessibilityRole="button"
       accessibilityLabel={title}
       style={[styles.base, styles[size], styles[variant], style]}>
-      <Text style={[Type.button, size === 'small' && { fontSize: 14 }, { color: variant === 'primary' ? Colors.onAccent : Colors.text }]}>
+      <Text style={[Type.button, size === 'small' && { fontSize: 15 }, { color: variant === 'primary' ? '#000000' : Colors.text }]}>
         {title}
       </Text>
     </Tap>
@@ -34,8 +34,8 @@ export function Button({ title, onPress, variant = 'primary', size = 'block', ha
 
 const styles = StyleSheet.create({
   base: { alignItems: 'center', justifyContent: 'center' },
-  block: { height: 44, borderRadius: 8, paddingHorizontal: 20 },
-  small: { height: 32, minWidth: 84, borderRadius: 6, paddingHorizontal: 14 },
-  primary: { backgroundColor: Colors.accent },
-  secondary: { backgroundColor: Colors.fillHi },
+  block: { height: 50, borderRadius: 25, paddingHorizontal: 24 },
+  small: { height: 34, minWidth: 72, borderRadius: 17, paddingHorizontal: 16 },
+  primary: { backgroundColor: Colors.text },
+  secondary: { backgroundColor: Colors.surface },
 });

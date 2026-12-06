@@ -2,7 +2,7 @@ import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 
 import type { Persona } from '@/data/personas';
-import type { Message } from '@/store/peek';
+import type { Attachment, Message } from '@/store/peek';
 
 /**
  * Peek's reply engine (client side).
@@ -30,8 +30,21 @@ function apiUrl() {
 const HISTORY_LIMIT = 40;
 const TIMEOUT_MS = 45_000;
 
-/** Returns one or more texts, in order, the way a person sends a burst of messages. */
-export async function getReply(persona: Persona, history: Message[]): Promise<string[]> {
+/** A message as plain text, with media named rather than shown. */
+export function describe(m: Message) {
+  if (!m.media) return m.text;
+  const what = m.media.alt ? `[${m.media.kind}: ${m.media.alt}]` : `[sent a ${m.media.kind}]`;
+  return m.text ? `${what} ${m.text}` : what;
+}
+
+/** One thing a friend sends back: a text, or a photo. */
+export type Reply = { text?: string; photo?: { uri: string; alt: string } };
+
+/**
+ * Returns one or more replies, in order, the way a person sends a burst of messages.
+ * `attachment` is the photo (or video frame) that came with the latest message, for the friend to look at.
+ */
+export async function getReply(persona: Persona, history: Message[], attachment?: Attachment): Promise<Reply[]> {
   const url = apiUrl();
   if (!url) return mock(persona, history);
 
@@ -44,13 +57,14 @@ export async function getReply(persona: Persona, history: Message[]): Promise<st
       signal: controller.signal,
       body: JSON.stringify({
         personaId: persona.id,
-        messages: history.slice(-HISTORY_LIMIT).map((m) => ({ role: m.from === 'me' ? 'user' : 'assistant', content: m.text })),
+        messages: history.slice(-HISTORY_LIMIT).map((m) => ({ role: m.from === 'me' ? 'user' : 'assistant', content: describe(m) })),
+        image: attachment,
       }),
     });
     // The server is up but has no model credentials yet: stay in demo mode.
     if (res.status === 503) return mock(persona, history);
     if (!res.ok) throw new Error(`Peek API ${res.status}`);
-    const data = (await res.json()) as { messages: string[] };
+    const data = (await res.json()) as { messages: Reply[] };
     if (!data.messages?.length) throw new Error('Peek API returned no reply');
     return data.messages;
   } finally {
@@ -76,9 +90,9 @@ const VOICE: Record<string, string[]> = {
   ines: ['Casi. "Estoy cansado", not "soy cansado". Soy would mean you are a tiring person.', '¿Y qué pediste? Dímelo en español, I will help.'],
 };
 
-async function mock(p: Persona, history: Message[]) {
+async function mock(p: Persona, history: Message[]): Promise<Reply[]> {
   await wait(700 + Math.random() * 700);
   const last = [...history].reverse().find((m) => m.from === 'me')?.text.toLowerCase() ?? '';
-  if (/^(hi|hey|hello|yo|sup|hola)\b/.test(last)) return [p.greeting];
-  return [pick(VOICE[p.id] ?? ['Tell me more.'])];
+  if (/^(hi|hey|hello|yo|sup|hola)\b/.test(last)) return [{ text: p.greeting }];
+  return [{ text: pick(VOICE[p.id] ?? ['Tell me more.']) }];
 }

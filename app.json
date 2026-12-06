@@ -32,6 +32,15 @@
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 96
         }
+      ],
+      "expo-video",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Peek uses your photos so you can send them to friends.",
+          "cameraPermission": "Peek uses the camera so you can send photos and videos to friends.",
+          "microphonePermission": "Peek uses the microphone when you record a video to send."
+        }
       ]
     ],
     "experiments": {

@@ -1,76 +1,64 @@
+import { LinearGradient } from 'expo-linear-gradient';
 import type { BottomTabBarProps } from 'expo-router/tabs';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Colors, hairline, Type } from '@/constants/theme';
+import { Colors } from '@/constants/theme';
 import { usePeek } from '@/store/peek';
 
+import { Glass } from './Glass';
 import { Icon, type IconName } from './Icon';
 import { Tap } from './Tap';
 
 const TABS: Record<string, { icon: IconName; off: IconName; label: string }> = {
   index: { icon: 'chats', off: 'chatsLine', label: 'Chats' },
   discover: { icon: 'discover', off: 'discoverLine', label: 'Discover' },
-  me: { icon: 'me', off: 'meLine', label: 'Me' },
+  me: { icon: 'me', off: 'meLine', label: 'You' },
 };
 
-/** Flat, full-width tab bar: outline icon and tiny label, filled and white when active. */
+/** A small glass capsule floating over the content: three icons, no labels. */
 export function TabBar({ state, emitter, navigateToTab }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
-  const unread = usePeek((s) => Object.values(s.unread).reduce((a, b) => a + (b ?? 0), 0));
+  const unread = usePeek((s) => Object.values(s.unread).some((n) => (n ?? 0) > 0));
 
   return (
-    <View style={[styles.bar, { paddingBottom: insets.bottom }]}>
-      {state.routes.map((route, i) => {
-        const tab = TABS[route.name];
-        if (!tab) return null;
-        const focused = state.index === i;
-        const color = focused ? Colors.text : Colors.text2;
-        return (
-          <Tap
-            key={route.key}
-            feedback="none"
-            haptics="select"
-            accessibilityRole="tab"
-            accessibilityState={{ selected: focused }}
-            accessibilityLabel={tab.label}
-            style={styles.item}
-            onPress={() => {
-              const event = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
-              if (!focused && !event.defaultPrevented) navigateToTab(route.key);
-            }}>
-            <View>
-              <Icon name={focused ? tab.icon : tab.off} size={25} color={color} />
-              {route.name === 'index' && unread > 0 && (
-                <View style={styles.badge}>
-                  <Text style={styles.badgeText}>{unread}</Text>
-                </View>
-              )}
-            </View>
-            <Text style={[Type.tab, { color }]}>{tab.label}</Text>
-          </Tap>
-        );
-      })}
+    <View style={[styles.wrap, { paddingBottom: Math.max(insets.bottom, 14) }]} pointerEvents="box-none">
+      {/* Content fades out behind the bar instead of being cut off by it. */}
+      <LinearGradient colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.92)']} style={StyleSheet.absoluteFill} pointerEvents="none" />
+      <Glass style={styles.bar}>
+        {state.routes.map((route, i) => {
+          const tab = TABS[route.name];
+          if (!tab) return null;
+          const focused = state.index === i;
+          return (
+            <Tap
+              key={route.key}
+              feedback="none"
+              haptics="select"
+              accessibilityRole="tab"
+              accessibilityState={{ selected: focused }}
+              accessibilityLabel={tab.label}
+              style={[styles.item, focused && styles.itemOn]}
+              onPress={() => {
+                const event = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
+                if (!focused && !event.defaultPrevented) navigateToTab(route.key);
+              }}>
+              <View>
+                <Icon name={focused ? tab.icon : tab.off} size={24} color={focused ? Colors.text : Colors.text2} />
+                {route.name === 'index' && unread && <View style={styles.dot} />}
+              </View>
+            </Tap>
+          );
+        })}
+      </Glass>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  bar: { flexDirection: 'row', backgroundColor: Colors.bg, borderTopWidth: hairline, borderTopColor: Colors.line },
-  item: { flex: 1, height: 52, alignItems: 'center', justifyContent: 'center', gap: 2 },
-  badge: {
-    position: 'absolute',
-    top: -4,
-    right: -11,
-    minWidth: 17,
-    height: 17,
-    borderRadius: 9,
-    paddingHorizontal: 4,
-    backgroundColor: Colors.accent,
-    borderWidth: 2,
-    borderColor: Colors.bg,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  badgeText: { ...Type.tab, fontSize: 10, fontWeight: '700', color: Colors.onAccent, lineHeight: 12 },
+  wrap: { position: 'absolute', left: 0, right: 0, bottom: 0, alignItems: 'center', paddingTop: 28 },
+  bar: { flexDirection: 'row', height: 58, borderRadius: 29, padding: 5, gap: 2 },
+  item: { width: 72, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
+  itemOn: { backgroundColor: 'rgba(255,255,255,0.10)' },
+  dot: { position: 'absolute', top: -2, right: -6, width: 8, height: 8, borderRadius: 4, backgroundColor: Colors.accent },
 });

@@ -16,10 +16,11 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Avatar } from '@/components/Avatar';
-import { CircleButton } from '@/components/CircleButton';
+import { Glass } from '@/components/Glass';
 import { Icon } from '@/components/Icon';
+import { IconButton } from '@/components/IconButton';
 import { Tap } from '@/components/Tap';
-import { Colors, Font, Gutter, inputReset, Type } from '@/constants/theme';
+import { Colors, Font, Gutter, inputReset, onPhoto, Type } from '@/constants/theme';
 import { avatarUri, coverUri, getPersona } from '@/data/personas';
 import { haptic } from '@/lib/haptics';
 import { goBack } from '@/lib/nav';
@@ -134,7 +135,7 @@ export default function StoryScreen() {
   if (!persona || !story) {
     return (
       <View style={[styles.card, styles.missing]}>
-        <CircleButton icon="close" label="Close" onPress={close} />
+        <IconButton icon="close" label="Close" onPress={close} />
       </View>
     );
   }
@@ -171,43 +172,38 @@ export default function StoryScreen() {
             </View>
             <View style={styles.who} pointerEvents="box-none">
               <Avatar uri={avatarUri(persona)} size={34} />
-              <Text style={[Type.name, styles.shadow]}>{persona.name}</Text>
-              <Text style={[Type.sub, styles.shadow, { color: 'rgba(255,255,255,0.8)' }]}>{story.kicker}</Text>
+              <Text style={[Type.name, { fontSize: 16 }, onPhoto]}>{persona.name}</Text>
+              <Text style={[Type.sub, onPhoto, { color: 'rgba(255,255,255,0.78)' }]}>{story.kicker}</Text>
               <View style={{ flex: 1 }} pointerEvents="none" />
-              <CircleButton icon="close" label="Close story" onPress={close} />
+              <IconButton icon="close" label="Close story" size={36} onPress={close} />
             </View>
           </View>
 
-          {/* The caption strip: full width, translucent black, centered text. */}
+          {/* The caption sits low and large, straight on the photo. */}
           <View style={styles.captionWrap} pointerEvents="none">
-            <View style={styles.caption}>
-              <Text style={[Type.body, styles.captionText]}>{story.text}</Text>
-            </View>
+            <Text style={[Type.title, onPhoto, styles.captionText]}>{story.text}</Text>
           </View>
 
           <View style={[styles.bottom, { paddingBottom: Math.max(insets.bottom, 12) }]}>
-            <View style={styles.reply}>
+            <Glass style={styles.reply}>
               <TextInput
                 value={reply}
                 onChangeText={setReply}
                 onFocus={() => setPaused(true)}
                 onBlur={() => setPaused(false)}
-                placeholder="Send a chat"
-                placeholderTextColor="rgba(255,255,255,0.7)"
+                placeholder={`Reply to ${persona.name}`}
+                placeholderTextColor="rgba(255,255,255,0.6)"
                 style={[styles.replyInput, inputReset]}
                 returnKeyType="send"
                 keyboardAppearance="dark"
                 onSubmitEditing={sendReply}
               />
-            </View>
-            <Tap
-              haptics="none"
-              disabled={!reply.trim()}
-              onPress={sendReply}
-              style={[styles.send, !!reply.trim() && { backgroundColor: Colors.accent }]}
-              accessibilityLabel="Send reply">
-              <Icon name="send" size={20} color={reply.trim() ? Colors.onAccent : Colors.text} />
-            </Tap>
+              {!!reply.trim() && (
+                <Tap haptics="none" onPress={sendReply} style={styles.send} accessibilityRole="button" accessibilityLabel="Send reply">
+                  <Icon name="send" size={18} color={Colors.onAccent} />
+                </Tap>
+              )}
+            </Glass>
           </View>
         </KeyboardAvoidingView>
       </Animated.View>
@@ -228,17 +224,15 @@ const styles = StyleSheet.create({
   scrimTop: { position: 'absolute', top: 0, left: 0, right: 0, height: 170 },
   scrimBottom: { position: 'absolute', bottom: 0, left: 0, right: 0, height: 190 },
   touch: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
-  top: { paddingHorizontal: 10, gap: 10 },
+  top: { paddingHorizontal: 12, gap: 12 },
   bars: { flexDirection: 'row', gap: 3 },
   bar: { flex: 1, height: 2.5, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.35)', overflow: 'hidden' },
   barFill: { height: '100%', backgroundColor: Colors.text },
-  who: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 2 },
-  shadow: { textShadowColor: 'rgba(0,0,0,0.45)', textShadowRadius: 6, textShadowOffset: { width: 0, height: 1 } },
-  captionWrap: { flex: 1, justifyContent: 'center', paddingTop: '38%' },
-  caption: { backgroundColor: 'rgba(0,0,0,0.58)', paddingVertical: 10, paddingHorizontal: Gutter + 4 },
-  captionText: { textAlign: 'center', fontSize: 17, lineHeight: 23 },
-  bottom: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: Gutter - 4 },
-  reply: { flex: 1, height: 44, borderRadius: 22, backgroundColor: 'rgba(0,0,0,0.45)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.5)', paddingHorizontal: 18 },
-  replyInput: { flex: 1, fontFamily: Font, color: Colors.text, fontSize: 16, letterSpacing: -0.2 },
-  send: { width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(0,0,0,0.45)', alignItems: 'center', justifyContent: 'center' },
+  who: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingLeft: 2 },
+  captionWrap: { flex: 1, justifyContent: 'flex-end', paddingHorizontal: Gutter, paddingBottom: 20 },
+  captionText: { fontSize: 24, lineHeight: 30 },
+  bottom: { paddingHorizontal: 12 },
+  reply: { height: 52, borderRadius: 26, flexDirection: 'row', alignItems: 'center', paddingLeft: 20, paddingRight: 6 },
+  replyInput: { flex: 1, height: '100%', fontFamily: Font, color: Colors.text, fontSize: 17, letterSpacing: -0.35 },
+  send: { width: 40, height: 40, borderRadius: 20, backgroundColor: Colors.accent, alignItems: 'center', justifyContent: 'center' },
 });
