@@ -10,20 +10,20 @@ import { Icon, type IconName } from '@/components/Icon';
 import { NavBar } from '@/components/NavBar';
 import { Tap } from '@/components/Tap';
 import { Colors, Gutter, Type } from '@/constants/theme';
-import { avatarUri, getPersona, thumbUri } from '@/data/personas';
 import { goBack } from '@/lib/nav';
-import { usePeek } from '@/store/peek';
+import { isSnapSeen, snapsFrom, storyOf, timeAgo, atOf, useCharacter, usePeek } from '@/store/peek';
 
 export default function PersonaScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const persona = getPersona(id);
+  const character = useCharacter(id);
   const insets = useSafeAreaInsets();
   const added = usePeek((s) => s.friends.includes(id));
-  const seen = usePeek((s) => s.seenStories);
+  const thread = usePeek((s) => s.threads[id]);
+  const seen = usePeek((s) => s.seenSnaps);
+  const lastSeen = usePeek((s) => s.lastSeen[id]);
   const addFriend = usePeek((s) => s.addFriend);
-  const removeFriend = usePeek((s) => s.removeFriend);
 
-  if (!persona) {
+  if (!character) {
     return (
       <View style={[styles.screen, styles.missing]}>
         <Text style={Type.sub}>We could not find this person.</Text>
@@ -32,28 +32,33 @@ export default function PersonaScreen() {
     );
   }
 
-  const hasNewStory = persona.stories.some((s) => !seen[s.id]);
+  const c = character;
+  const story = storyOf(thread);
+  const hasNewStory = story.some((m) => !isSnapSeen(m, seen, lastSeen));
+  // Every snap they've sent you, newest first.
+  const snaps = [...snapsFrom(thread)].reverse();
   const openChat = () => {
     goBack();
-    router.push({ pathname: '/chat/[id]', params: { id: persona.id } });
+    router.push({ pathname: '/chat/[id]', params: { id: c.slug } });
   };
-  const openStory = () => router.push({ pathname: '/story/[id]', params: { id: persona.id } });
+  const openStory = () => router.push({ pathname: '/story/[id]', params: { id: c.slug } });
+  const does = c.does.charAt(0).toUpperCase() + c.does.slice(1);
 
   return (
     <View style={styles.screen}>
       <NavBar
-        title={persona.handle}
+        title={c.slug}
         left={<CircleButton icon="down" label="Close" onPress={goBack} />}
-        right={<CircleButton icon="share" label="Share" onPress={() => Share.share({ message: `${persona.name} on Peek` })} />}
+        right={<CircleButton icon="share" label="Share" onPress={() => Share.share({ message: `${c.first} on Peek` })} />}
       />
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}>
         <View style={styles.head}>
-          <Tap onPress={openStory} accessibilityLabel={`${persona.name}'s story`}>
-            <Avatar uri={avatarUri(persona)} size={96} ring={hasNewStory ? 'new' : 'none'} />
+          <Tap onPress={story.length ? openStory : undefined} disabled={!story.length} accessibilityLabel={`${c.first}'s story`}>
+            <Avatar uri={c.avatar} size={96} ring={hasNewStory ? 'new' : 'none'} />
           </Tap>
-          <Text style={[Type.h1, { fontSize: 20, marginTop: 12 }]}>{persona.name}</Text>
+          <Text style={[Type.h1, { fontSize: 20, marginTop: 12 }]}>{c.first}</Text>
           <Text style={Type.sub}>
-            {persona.role} · {persona.city} · AI
+            {c.age} · {c.home}
           </Text>
         </View>
 
@@ -61,21 +66,25 @@ export default function PersonaScreen() {
           {added ? (
             <Button title="Message" onPress={openChat} style={{ flex: 1 }} />
           ) : (
-            <Button title="Add friend" haptics="none" onPress={() => addFriend(persona.id)} style={{ flex: 1 }} />
+            <Button title="Add friend" haptics="none" onPress={() => addFriend(c.slug)} style={{ flex: 1 }} />
           )}
-          <Square icon="play" label="Story" onPress={openStory} />
-          {added && <Square icon="check" label="Remove friend" onPress={() => removeFriend(persona.id)} />}
+          {story.length > 0 && <Square icon="play" label="Story" onPress={openStory} />}
         </View>
 
-        <Text style={[Type.body, styles.bio]}>{persona.tagline}</Text>
+        <Text style={[Type.body, styles.bio]}>{c.tagline}</Text>
+        <Text style={[Type.sub, styles.does]}>{does}</Text>
 
         <View style={styles.grid}>
-          {persona.stories.map((s) => (
-            <Tap key={s.id} style={styles.tile} onPress={openStory} accessibilityLabel={s.kicker}>
-              <Image source={{ uri: thumbUri(persona) }} style={StyleSheet.absoluteFill} contentFit="cover" />
+          {snaps.map((m) => (
+            <Tap
+              key={m.id}
+              style={styles.tile}
+              onPress={() => router.push({ pathname: '/photo', params: { uri: m.image, caption: m.text ?? '', from: c.first } })}
+              accessibilityLabel={m.text ?? 'Snap'}>
+              <Image source={{ uri: m.image }} style={StyleSheet.absoluteFill} contentFit="cover" />
               <View style={styles.tileShade} />
               <Text style={[Type.sub, styles.tileText]} numberOfLines={1}>
-                {s.kicker}
+                {timeAgo(atOf(m))}
               </Text>
             </Tap>
           ))}
@@ -100,6 +109,7 @@ const styles = StyleSheet.create({
   actions: { flexDirection: 'row', gap: 6, paddingHorizontal: Gutter, paddingTop: 18 },
   square: { width: 44, height: 44, borderRadius: 8, backgroundColor: Colors.fillHi, alignItems: 'center', justifyContent: 'center' },
   bio: { textAlign: 'center', fontSize: 15, paddingTop: 16, paddingHorizontal: 40 },
+  does: { textAlign: 'center', fontSize: 13.5, lineHeight: 18, paddingTop: 8, paddingHorizontal: 40 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 1.5, paddingTop: 24 },
   tile: { width: '33%', flexGrow: 1, maxWidth: '33.34%', aspectRatio: 3 / 4, backgroundColor: Colors.fill, justifyContent: 'flex-end' },
   tileShade: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.2)' },

@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
-import { useMemo } from 'react';
-import { FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useMemo, useState } from 'react';
+import { FlatList, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Avatar } from '@/components/Avatar';
@@ -9,24 +9,37 @@ import { CircleButton } from '@/components/CircleButton';
 import { Icon } from '@/components/Icon';
 import { Tap } from '@/components/Tap';
 import { Colors, Gutter, NavHeight, Type } from '@/constants/theme';
-import { avatarUri, getPersona, type Persona } from '@/data/personas';
-import { lastMessage, timeAgo, usePeek } from '@/store/peek';
+import type { Character, ChatMessage } from '@/lib/api';
+import { useNow } from '@/lib/hooks';
+import { atOf, chatStatus, isSnapSeen, lastMessage, storyOf, streakOf, timeAgo, unreadCount, usePeek } from '@/store/peek';
 
 const openBrowse = () => router.navigate({ pathname: '/discover', params: { mode: 'browse' } });
 
 export default function ChatsScreen() {
   const insets = useSafeAreaInsets();
   const friends = usePeek((s) => s.friends);
+  const characters = usePeek((s) => s.characters);
   const threads = usePeek((s) => s.threads);
+  const syncFriends = usePeek((s) => s.syncFriends);
+  const [refreshing, setRefreshing] = useState(false);
+  const now = useNow(5000);
 
-  const rows = useMemo(
-    () =>
-      friends
-        .map((id) => getPersona(id))
-        .filter((p): p is Persona => !!p)
-        .sort((a, b) => (lastMessage(threads[b.id])?.at ?? 0) - (lastMessage(threads[a.id])?.at ?? 0)),
-    [friends, threads],
-  );
+  const rows = useMemo(() => {
+    const at = (c: Character) => {
+      const last = lastMessage(threads[c.slug]);
+      return last ? atOf(last) : Infinity; // a friend you just added, who hasn't written yet, sits on top
+    };
+    return friends
+      .map((slug) => characters.find((c) => c.slug === slug))
+      .filter((c): c is Character => !!c)
+      .sort((a, b) => at(b) - at(a));
+  }, [friends, characters, threads]);
+
+  const refresh = async () => {
+    setRefreshing(true);
+    await syncFriends().catch(() => undefined);
+    setRefreshing(false);
+  };
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
@@ -39,33 +52,43 @@ export default function ChatsScreen() {
       </View>
       <FlatList
         data={rows}
-        keyExtractor={(p) => p.id}
+        keyExtractor={(c) => c.slug}
         showsVerticalScrollIndicator={false}
-        ListHeaderComponent={rows.length > 0 ? <Stories personas={rows} /> : undefined}
-        renderItem={({ item }) => <ChatRow persona={item} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={Colors.text2} />}
+        ListHeaderComponent={<Stories characters={rows} />}
+        renderItem={({ item }) => <ChatRow character={item} now={now} />}
         ListEmptyComponent={<Empty />}
       />
     </View>
   );
 }
 
-function Stories({ personas }: { personas: Persona[] }) {
-  const seen = usePeek((s) => s.seenStories);
-  const isSeen = (p: Persona) => p.stories.every((st) => seen[st.id]);
-  // Unseen first.
-  const ordered = [...personas].sort((a, b) => Number(isSeen(a)) - Number(isSeen(b)));
+/** Friends who snapped you in the last day, unseen first. No snaps, no row. */
+function Stories({ characters }: { characters: Character[] }) {
+  const threads = usePeek((s) => s.threads);
+  const seen = usePeek((s) => s.seenSnaps);
+  const lastSeen = usePeek((s) => s.lastSeen);
+
+  const stories = characters
+    .map((c) => {
+      const snaps = storyOf(threads[c.slug]);
+      return { c, snaps, fresh: snaps.some((m) => !isSnapSeen(m, seen, lastSeen[c.slug])) };
+    })
+    .filter((s) => s.snaps.length > 0)
+    .sort((a, b) => Number(b.fresh) - Number(a.fresh) || atOf(b.snaps[b.snaps.length - 1]) - atOf(a.snaps[a.snaps.length - 1]));
+  if (stories.length === 0) return null;
 
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.stories}>
-      {ordered.map((p) => (
+      {stories.map(({ c, fresh }) => (
         <Tap
-          key={p.id}
+          key={c.slug}
           style={styles.story}
-          onPress={() => router.push({ pathname: '/story/[id]', params: { id: p.id } })}
-          accessibilityLabel={`${p.name}'s story`}>
-          <Avatar uri={avatarUri(p)} size={56} ring={isSeen(p) ? 'seen' : 'new'} />
+          onPress={() => router.push({ pathname: '/story/[id]', params: { id: c.slug } })}
+          accessibilityLabel={`${c.first}'s story`}>
+          <Avatar uri={c.avatar} size={56} ring={fresh ? 'new' : 'seen'} />
           <Text style={[Type.sub, styles.storyName]} numberOfLines={1}>
-            {p.name}
+            {c.first}
           </Text>
         </Tap>
       ))}
@@ -73,25 +96,43 @@ function Stories({ personas }: { personas: Persona[] }) {
   );
 }
 
-function ChatRow({ persona: p }: { persona: Persona }) {
-  const last = usePeek((s) => lastMessage(s.threads[p.id]));
-  const unread = usePeek((s) => (s.unread[p.id] ?? 0) > 0);
-  const streak = usePeek((s) => s.streaks[p.id] ?? 0);
-  const typing = usePeek((s) => !!s.typing[p.id]);
+function previewOf(m: ChatMessage) {
+  const mine = m.sender === 'user';
+  if (m.image) return mine ? 'You sent a snap' : 'Sent you a snap';
+  return `${mine ? 'You: ' : ''}${m.text ?? ''}`;
+}
 
-  const preview = typing ? 'Typing…' : last ? `${last.from === 'me' ? 'You: ' : ''}${last.text}` : 'Say hi';
+function ChatRow({ character: c, now }: { character: Character; now: number }) {
+  const thread = usePeek((s) => s.threads[c.slug]);
+  const unread = usePeek((s) => unreadCount(s.threads[c.slug], s.lastSeen[c.slug]) > 0);
+  const typing = usePeek((s) => s.typing[c.slug]);
+  const readThrough = usePeek((s) => s.readThrough[c.slug]);
+  const sending = usePeek((s) => s.outbox[c.slug]?.at(-1));
+  const last = lastMessage(thread);
+  const streak = streakOf(thread);
+  const waiting = chatStatus(thread, readThrough, typing);
+
+  const preview = sending
+    ? sending.status === 'failed'
+      ? 'Not sent. Tap to retry'
+      : 'Sending…'
+    : waiting?.kind === 'typing'
+      ? 'Typing…'
+      : last
+        ? previewOf(last)
+        : 'New friend';
 
   return (
     <Tap
       feedback="row"
       style={styles.row}
-      onPress={() => router.push({ pathname: '/chat/[id]', params: { id: p.id } })}
-      accessibilityLabel={`${p.name}${unread ? ', unread' : ''}`}>
-      <Avatar uri={avatarUri(p)} size={52} />
+      onPress={() => router.push({ pathname: '/chat/[id]', params: { id: c.slug } })}
+      accessibilityLabel={`${c.first}${unread ? ', unread' : ''}`}>
+      <Avatar uri={c.avatar} size={52} />
       <View style={styles.rowBody}>
         <View style={styles.nameRow}>
           <Text style={Type.name} numberOfLines={1}>
-            {p.name}
+            {c.first}
           </Text>
           {streak > 0 && (
             <View style={styles.streak}>
@@ -104,10 +145,10 @@ function ChatRow({ persona: p }: { persona: Persona }) {
           <Text style={[Type.sub, styles.preview, unread && styles.previewNew]} numberOfLines={1}>
             {preview}
           </Text>
-          {last && !typing && (
+          {last && !sending && waiting?.kind !== 'typing' && (
             <Text style={[Type.sub, styles.time]} numberOfLines={1}>
               {' · '}
-              {timeAgo(last.at)}
+              {timeAgo(atOf(last))}
             </Text>
           )}
         </View>

@@ -20,27 +20,31 @@ import { CircleButton } from '@/components/CircleButton';
 import { Icon } from '@/components/Icon';
 import { Tap } from '@/components/Tap';
 import { Colors, Font, Gutter, inputReset, Type } from '@/constants/theme';
-import { avatarUri, coverUri, getPersona } from '@/data/personas';
 import { haptic } from '@/lib/haptics';
 import { goBack } from '@/lib/nav';
-import { usePeek } from '@/store/peek';
+import { atOf, isSnapSeen, storyOf, timeAgo, useCharacter, usePeek } from '@/store/peek';
 
 const DURATION = 5000;
 /** Drag distance or fling speed past which letting go dismisses the story. */
 const DISMISS_DISTANCE = 110;
 const DISMISS_VELOCITY = 900;
 
+/** A friend's story: the snaps they sent you in the last day, starting at the first you haven't seen. */
 export default function StoryScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const persona = getPersona(id);
+  const character = useCharacter(id);
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
-  const markStorySeen = usePeek((s) => s.markStorySeen);
+  const markSnapSeen = usePeek((s) => s.markSnapSeen);
   const send = usePeek((s) => s.send);
-  const addFriend = usePeek((s) => s.addFriend);
+  const thread = usePeek((s) => s.threads[id]);
 
-  const stories = persona?.stories ?? [];
-  const [index, setIndex] = useState(0);
+  // Fixed for this viewing, so snaps arriving meanwhile don't shift what's on screen.
+  const [stories] = useState(() => storyOf(thread));
+  const [index, setIndex] = useState(() => {
+    const { seenSnaps, lastSeen } = usePeek.getState();
+    return Math.max(0, stories.findIndex((m) => !isSnapSeen(m, seenSnaps, lastSeen[id])));
+  });
   const [reply, setReply] = useState('');
   const [paused, setPaused] = useState(false);
   const progress = useSharedValue(0);
@@ -69,7 +73,7 @@ export default function StoryScreen() {
 
   useEffect(() => {
     if (!story) return;
-    markStorySeen(story.id);
+    markSnapSeen(story.id);
     if (paused) {
       cancelAnimation(progress);
       return;
@@ -80,7 +84,7 @@ export default function StoryScreen() {
       }),
     );
     return () => cancelAnimation(progress);
-  }, [story, paused, next, progress, markStorySeen]);
+  }, [story, paused, next, progress, markSnapSeen]);
 
   // Drag down to dismiss: the story follows the finger, shrinks, and the app shows through behind it.
   const pan = Gesture.Pan()
@@ -131,7 +135,7 @@ export default function StoryScreen() {
   });
   const backdropStyle = useAnimatedStyle(() => ({ opacity: 1 - Math.min((drag.value / height) * 2.2, 1) }));
 
-  if (!persona || !story) {
+  if (!character || !story) {
     return (
       <View style={[styles.card, styles.missing]}>
         <CircleButton icon="close" label="Close" onPress={close} />
@@ -142,9 +146,8 @@ export default function StoryScreen() {
   const sendReply = () => {
     const text = reply.trim();
     if (!text) return;
-    addFriend(persona.id);
-    send(persona.id, text);
-    router.replace({ pathname: '/chat/[id]', params: { id: persona.id } });
+    send(character.slug, { text });
+    router.replace({ pathname: '/chat/[id]', params: { id: character.slug } });
   };
 
   return (
@@ -152,7 +155,7 @@ export default function StoryScreen() {
       <Animated.View style={[StyleSheet.absoluteFill, styles.backdrop, backdropStyle]} />
       <Animated.View style={[styles.card, cardStyle]}>
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <Image source={{ uri: coverUri(persona) }} style={StyleSheet.absoluteFill} contentFit="cover" />
+          <Image source={{ uri: story.image }} style={StyleSheet.absoluteFill} contentFit="cover" />
           <LinearGradient colors={['rgba(0,0,0,0.55)', 'rgba(0,0,0,0)']} style={styles.scrimTop} />
           <LinearGradient colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.6)']} style={styles.scrimBottom} />
 
@@ -170,9 +173,9 @@ export default function StoryScreen() {
               ))}
             </View>
             <View style={styles.who} pointerEvents="box-none">
-              <Avatar uri={avatarUri(persona)} size={34} />
-              <Text style={[Type.name, styles.shadow]}>{persona.name}</Text>
-              <Text style={[Type.sub, styles.shadow, { color: 'rgba(255,255,255,0.8)' }]}>{story.kicker}</Text>
+              <Avatar uri={character.avatar} size={34} />
+              <Text style={[Type.name, styles.shadow]}>{character.first}</Text>
+              <Text style={[Type.sub, styles.shadow, { color: 'rgba(255,255,255,0.8)' }]}>{timeAgo(atOf(story))}</Text>
               <View style={{ flex: 1 }} pointerEvents="none" />
               <CircleButton icon="close" label="Close story" onPress={close} />
             </View>
@@ -180,9 +183,11 @@ export default function StoryScreen() {
 
           {/* The caption strip: full width, translucent black, centered text. */}
           <View style={styles.captionWrap} pointerEvents="none">
-            <View style={styles.caption}>
-              <Text style={[Type.body, styles.captionText]}>{story.text}</Text>
-            </View>
+            {!!story.text && (
+              <View style={styles.caption}>
+                <Text style={[Type.body, styles.captionText]}>{story.text}</Text>
+              </View>
+            )}
           </View>
 
           <View style={[styles.bottom, { paddingBottom: Math.max(insets.bottom, 12) }]}>

@@ -3,7 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Colors, hairline, Type } from '@/constants/theme';
-import { usePeek } from '@/store/peek';
+import { unreadCount, usePeek } from '@/store/peek';
 
 import { Icon, type IconName } from './Icon';
 import { Tap } from './Tap';
@@ -17,7 +17,7 @@ const TABS: Record<string, { icon: IconName; off: IconName; label: string }> = {
 /** Flat, full-width tab bar: outline icon and tiny label, filled and white when active. */
 export function TabBar({ state, emitter, navigateToTab }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
-  const unread = usePeek((s) => Object.values(s.unread).reduce((a, b) => a + (b ?? 0), 0));
+  const unread = usePeek((s) => s.friends.reduce((n, slug) => n + unreadCount(s.threads[slug], s.lastSeen[slug]), 0));
 
   return (
     <View style={[styles.bar, { paddingBottom: insets.bottom }]}>

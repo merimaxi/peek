@@ -17,6 +17,7 @@ const ICONS = {
   send: { ios: 'arrow.up', android: 'arrow_upward', web: 'arrow_upward' },
   sent: { ios: 'arrow.up.right', android: 'north_east', web: 'north_east' },
   camera: { ios: 'camera.fill', android: 'photo_camera', web: 'photo_camera' },
+  photo: { ios: 'photo.on.rectangle', android: 'photo_library', web: 'photo_library' },
   mic: { ios: 'mic.fill', android: 'mic', web: 'mic' },
   call: { ios: 'phone.fill', android: 'call', web: 'call' },
   video: { ios: 'video.fill', android: 'videocam', web: 'videocam' },

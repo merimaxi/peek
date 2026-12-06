@@ -1,0 +1,39 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "peek-api",
+  "account_id": "401b7faa22a1a1ad3dc7584da7a7a95c", // Nick's account
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": true } },
+  "rules": [{ "type": "Text", "globs": ["**/*.yaml"], "fallthrough": true }],
+  "d1_databases": [{ "binding": "DB", "database_name": "peek", "database_id": "750cd26f-4e9c-4e4f-9662-e2cd33b2d0bb", "migrations_dir": "migrations" }],
+  "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "peek-media" }],
+  // Writes from the app (new users, adding friends, messages) per address per minute.
+  "ratelimits": [{ "name": "WRITES", "namespace_id": "1001", "simple": { "limit": 30, "period": 60 } }],
+  "durable_objects": {
+    "bindings": [
+      { "name": "FRIEND", "class_name": "Friend" },
+      { "name": "DARKROOM", "class_name": "Darkroom" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Friend", "Darkroom"] }],
+  "containers": [
+    {
+      // Codex draws the characters' snaps here, signed in to Barrow's ChatGPT plan.
+      "name": "peek-darkroom",
+      "class_name": "Darkroom",
+      "image": "./darkroom/Dockerfile",
+      "image_build_context": "./darkroom",
+      "instance_type": "standard-1",
+      "max_instances": 2
+    }
+  ],
+  "vars": {
+    "PUBLIC_URL": "https://peek-api.nick-401.workers.dev",
+    "MODEL": "openai/gpt-6.2-astra",
+    "GATEWAY_URL": "https://api.blob.cloud/v1"
+  }
+  // Secrets: PEEK_MODEL_KEY (Blob gateway key), PEEK_API_TOKEN (for the app). The darkroom's Codex sign-in: PUT /admin/codex-auth
+}
