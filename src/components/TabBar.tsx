@@ -4,7 +4,7 @@ import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Colors } from '@/constants/theme';
-import { usePeek } from '@/store/peek';
+import { unreadCount, usePeek } from '@/store/peek';
 
 import { Glass } from './Glass';
 import { Icon, type IconName } from './Icon';
@@ -19,7 +19,7 @@ const TABS: Record<string, { icon: IconName; off: IconName; label: string }> = {
 /** A small glass capsule floating over the content: three icons, no labels. */
 export function TabBar({ state, emitter, navigateToTab }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
-  const unread = usePeek((s) => Object.values(s.unread).some((n) => (n ?? 0) > 0));
+  const unread = usePeek((s) => s.friends.some((slug) => unreadCount(s.threads[slug], s.lastSeen[slug]) > 0));
 
   return (
     <View style={[styles.wrap, { paddingBottom: Math.max(insets.bottom, 14) }]} pointerEvents="box-none">

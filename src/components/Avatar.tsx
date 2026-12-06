@@ -3,7 +3,7 @@ import { View } from 'react-native';
 
 import { Colors } from '@/constants/theme';
 
-/** Circular photo. `ring` draws a story ring: mint when unseen, gray once seen. */
+/** Circular photo (a character's face crop). `ring` draws a story ring: mint when unseen, gray once seen. */
 export function Avatar({ uri, size = 56, ring = 'none' }: { uri: string; size?: number; ring?: 'none' | 'new' | 'seen' }) {
   const photo = (
     <Image

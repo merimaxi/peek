@@ -5,9 +5,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon } from '@/components/Icon';
 import { Tap } from '@/components/Tap';
 import { Colors, Gutter, Type } from '@/constants/theme';
-import { getPersona } from '@/data/personas';
 import { goBack } from '@/lib/nav';
-import { usePeek, type Expiry } from '@/store/peek';
+import { useCharacter, usePeek, type Expiry } from '@/store/peek';
 
 const OPTIONS: { value: Expiry; label: string }[] = [
   { value: 'view', label: 'After viewing' },
@@ -21,7 +20,7 @@ export default function ChatOptions() {
   const insets = useSafeAreaInsets();
   const expiry = usePeek((s) => s.expiry[id] ?? 'view');
   const setExpiry = usePeek((s) => s.setExpiry);
-  const name = getPersona(id)?.name ?? 'this friend';
+  const name = useCharacter(id)?.first ?? 'this friend';
 
   return (
     <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 16) + 8 }]}>

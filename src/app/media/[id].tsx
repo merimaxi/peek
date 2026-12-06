@@ -7,13 +7,21 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { IconButton } from '@/components/IconButton';
 import { Gutter, onPhoto, Type } from '@/constants/theme';
 import { goBack } from '@/lib/nav';
-import { usePeek } from '@/store/peek';
+import { usePeek, type Media } from '@/store/peek';
 
-/** A photo or video from a chat, full screen. */
+/** A photo or video from a chat, full screen. `m` is the message's id, or its outbox key while it's still sending. */
 export default function MediaScreen() {
   const { id, m } = useLocalSearchParams<{ id: string; m: string }>();
   const insets = useSafeAreaInsets();
-  const message = usePeek((s) => s.threads[id]?.find((x) => x.id === m));
+  const message = usePeek((s) => {
+    const sent = s.threads[id]?.find((x) => String(x.id) === m);
+    if (sent) {
+      const media: Media | undefined = s.sentMedia[sent.id] ?? (sent.image ? { kind: 'photo', uri: sent.image, aspect: 0 } : undefined);
+      return { text: sent.text, media };
+    }
+    const out = s.outbox[id]?.find((o) => o.key === m);
+    return out && { text: out.text ?? null, media: out.media };
+  });
   const media = message?.media;
 
   return (

@@ -1,0 +1,25 @@
+{
+  "name": "peek",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "roster": "node scripts/roster.ts",
+    "typecheck": "node scripts/roster.ts && wrangler types && tsc --noEmit",
+    "refs": "node scripts/refs.ts",
+    "deploy": "node scripts/roster.ts && wrangler d1 migrations apply peek --remote && wrangler deploy && node --env-file=.env scripts/upload-refs.ts",
+    "chat": "node --env-file=.env scripts/chat.ts"
+  },
+  "dependencies": {
+    "@cloudflare/containers": "^0.3.7",
+    "openai": "^7.71.0",
+    "sharp": "^0.35.6",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2",
+    "wrangler": "^4.171.0"
+  }
+}

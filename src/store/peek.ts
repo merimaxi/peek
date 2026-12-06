@@ -2,9 +2,17 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 
-import { getPersona } from '@/data/personas';
-import { describe, getReply } from '@/lib/ai';
+import { api, ApiError, type Character, type ChatMessage } from '@/lib/api';
 import { haptic } from '@/lib/haptics';
+
+/**
+ * Peek's client state. The server (the agents API) owns friends and chats; this store keeps a
+ * cache of them so the app opens instantly, plus what only this device knows: who you are,
+ * what you've read, messages still on their way out, and when each chat's messages disappear.
+ *
+ * Disappearing is only about what this screen shows: the server keeps the whole conversation, so a
+ * friend still remembers what you talked about after it's gone from your chat.
+ */
 
 export type Media = {
   kind: 'photo' | 'video';
@@ -15,198 +23,404 @@ export type Media = {
   poster?: string;
   /** Video length in milliseconds. */
   duration?: number;
-  /** What a photo from a friend shows, in words. */
-  alt?: string;
-};
-
-export type Message = {
-  id: string;
-  from: 'me' | 'ai';
-  text: string;
-  at: number;
-  media?: Media;
-  /** Set when you leave the chat with this message on screen. */
-  viewedAt?: number;
-  /** Kept in the chat past its expiry. Toggle by holding the message. */
-  saved?: boolean;
-  /** Gone from the chat. Kept, without media, only so the friend remembers the conversation. */
-  hidden?: boolean;
 };
 
 /** When a chat's messages disappear: after viewing (the default), 24 hours after viewing, or never. */
 export type Expiry = 'view' | 'day' | 'keep';
 
-/** What the friend gets to look at for the message being sent: the photo, or one frame of the video. Never stored. */
+/** The JPEG a friend looks at: the photo, or one frame of a video. */
 export type Attachment = { base64: string; mediaType: 'image/jpeg' };
 
-type PeekState = {
-  friends: string[];
-  threads: Record<string, Message[]>;
-  unread: Record<string, number>;
-  streaks: Record<string, number>;
-  seenStories: Record<string, boolean>;
-  expiry: Record<string, Expiry>;
-  /** Not persisted: who is typing, and whose last reply failed to arrive. */
-  typing: Record<string, boolean>;
-  failed: Record<string, boolean>;
-  addFriend: (id: string) => void;
-  removeFriend: (id: string) => void;
-  markRead: (id: string) => void;
-  markStorySeen: (storyId: string) => void;
-  send: (id: string, text: string, media?: Media, attachment?: Attachment) => void;
-  /** Ask again for a reply to the current thread, after a failure. */
-  retry: (id: string) => void;
-  setExpiry: (id: string, expiry: Expiry) => void;
-  toggleSaved: (id: string, messageId: string) => void;
-  /** Call when the chat screen closes: everything on screen counts as viewed, then expires by the chat's rule. */
-  leaveChat: (id: string) => void;
-  /** Expire anything whose time has come, across all chats. */
-  sweep: () => void;
+/** A message you sent that the server hasn't confirmed yet. */
+export type Outgoing = {
+  key: string;
+  text?: string;
+  /** The photo or video, shown while it uploads. */
+  media?: Media;
+  /** What the friend gets to see of it, as a data URL, kept to retry with. */
+  dataUrl?: string;
+  status: 'sending' | 'failed';
+  at: number;
 };
 
-const uid = () => Math.random().toString(36).slice(2, 10);
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const HOUR = 3_600_000;
-/** How many disappeared messages a friend remembers. */
-const MEMORY = 40;
+type PeekState = {
+  userId: string;
+  name: string;
+  characters: Character[];
+  friends: string[];
+  /** Each chat, oldest first, as the server has it. */
+  threads: Record<string, ChatMessage[]>;
+  /** The newest message id fetched from the server for each chat; the next fetch starts after it. */
+  synced: Record<string, number>;
+  /** The newest message id you've seen in each chat. Their messages after it are unread. */
+  lastSeen: Record<string, number>;
+  /** Snaps opened from stories, by message id. */
+  seenSnaps: Record<string, true>;
+  /** Each chat's disappearing rule; unset is 'view'. */
+  expiry: Record<string, Expiry>;
+  /** When you left a chat with each message on screen, by message id. Messages disappear counting from then. */
+  viewedAt: Record<string, number>;
+  /** Messages you held to keep past their chat's rule, by message id. */
+  saved: Record<string, true>;
+  /** Photos and videos you sent, as this device has them (the server has only a still), by message id. */
+  sentMedia: Record<string, Media>;
 
-function greetingThread(id: string, at = Date.now()): Message[] {
-  const p = getPersona(id);
-  return p ? [{ id: uid(), from: 'ai', text: p.greeting, at }] : [];
+  /** Not persisted. */
+  outbox: Record<string, Outgoing[]>;
+  /** Who's writing to you right now, as the server last said. */
+  typing: Record<string, boolean>;
+  /** The newest message of yours each friend has read, as the server last said. */
+  readThrough: Record<string, number>;
+  charactersError: boolean;
+  hydrated: boolean;
+
+  setName: (name: string) => Promise<void>;
+  loadCharacters: () => Promise<void>;
+  syncFriends: () => Promise<void>;
+  /** Fetch new messages in one chat. Resolves to how many new messages the character sent. */
+  syncThread: (slug: string) => Promise<number>;
+  addFriend: (slug: string) => Promise<boolean>;
+  send: (slug: string, msg: { text?: string; media?: Media; attachment?: Attachment }) => void;
+  retry: (slug: string, key: string) => void;
+  discard: (slug: string, key: string) => void;
+  markSeen: (slug: string) => void;
+  markSnapSeen: (id: number) => void;
+  setExpiry: (slug: string, expiry: Expiry) => void;
+  toggleSaved: (id: number) => void;
+  /** Call when the chat screen closes: everything in it counts as viewed, and starts to disappear by the chat's rule. */
+  leaveChat: (slug: string) => void;
+};
+
+const newId = () => `u-${Math.random().toString(36).slice(2, 10)}${Math.random().toString(36).slice(2, 10)}`;
+const deviceTimezone = () => {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/** Merge server messages into a thread by id, oldest first. */
+function merge(thread: ChatMessage[] | undefined, incoming: ChatMessage[]) {
+  const byId = new Map((thread ?? []).map((m) => [m.id, m]));
+  for (const m of incoming) byId.set(m.id, m);
+  return [...byId.values()].sort((a, b) => a.id - b.id);
 }
 
-/** Hide what has expired, and forget disappeared messages beyond the memory limit. */
-function expire(thread: Message[], mode: Expiry, now: number): Message[] {
-  const next = thread.map((m): Message => {
-    const due = m.viewedAt !== undefined && (mode === 'view' || (mode === 'day' && now - m.viewedAt >= 24 * HOUR));
-    if (m.hidden || m.saved || mode === 'keep' || !due) return m;
-    // Media is dropped for good; a short note stands in for it in the friend's memory.
-    return { id: m.id, from: m.from, at: m.at, viewedAt: m.viewedAt, hidden: true, text: describe(m) };
-  });
-  const hidden = next.filter((m) => m.hidden).length;
-  let drop = Math.max(0, hidden - MEMORY);
-  return drop === 0 ? next : next.filter((m) => !(m.hidden && drop-- > 0));
-}
+const PAGE = 200; // the API returns at most this many messages per call
 
-const SEED_FRIENDS = ['dani', 'eli', 'rae', 'finn'];
+/** Web pages are also rendered on the server, where there's nothing to persist to. */
+const onServer = typeof window === 'undefined';
+const serverStorage = { getItem: () => null, setItem: () => undefined, removeItem: () => undefined };
 
 export const usePeek = create<PeekState>()(
   persist(
     (set, get) => {
-      const append = (id: string, message: Message) =>
-        set((s) => ({ threads: { ...s.threads, [id]: [...(s.threads[id] ?? []), message] } }));
-
-      /** Fetch a reply for the thread as it stands and deliver it as a burst of texts and photos. */
-      const requestReply = async (id: string, attachment?: Attachment) => {
-        const persona = getPersona(id);
-        if (!persona) return;
-        set((s) => ({ typing: { ...s.typing, [id]: true }, failed: { ...s.failed, [id]: false } }));
+      /* The user exists on the server once per launch (and again whenever their name changes). */
+      let userReady: Promise<void> | null = null;
+      const ensureUser = (force = false) => {
+        if (force || !userReady) {
+          const { userId, name } = get();
+          userReady = api.putUser(userId, name, deviceTimezone()).then(
+            () => undefined,
+            (e) => {
+              userReady = null;
+              throw e;
+            },
+          );
+        }
+        return userReady;
+      };
+      /** Run a user-scoped call; if the server has lost the user, recreate them and try once more. */
+      const asUser = async <T,>(fn: () => Promise<T>) => {
+        await ensureUser();
         try {
-          const replies = await getReply(persona, get().threads[id] ?? [], attachment);
-          for (const [i, reply] of replies.entries()) {
-            // People pause between texts; longer texts take longer to "type".
-            if (i > 0) await wait(Math.min(1400, 350 + (reply.text?.length ?? 40) * 14));
-            append(id, {
-              id: uid(),
-              from: 'ai',
-              text: reply.text ?? '',
-              at: Date.now(),
-              media: reply.photo ? { kind: 'photo', uri: reply.photo.uri, aspect: 3 / 4, alt: reply.photo.alt } : undefined,
-            });
-            haptic.receive();
-          }
-        } catch {
-          set((s) => ({ failed: { ...s.failed, [id]: true } }));
-        } finally {
-          set((s) => ({ typing: { ...s.typing, [id]: false } }));
+          return await fn();
+        } catch (e) {
+          if (!(e instanceof ApiError && e.status === 404 && /no such user/.test(e.message))) throw e;
+          await ensureUser(true);
+          return fn();
+        }
+      };
+
+      const inflight = new Map<string, Promise<number>>();
+      /** Friends being added right now, kept in the list even if a sync lands before the server has them. */
+      const adding = new Set<string>();
+
+      const deliver = async (slug: string, item: Outgoing) => {
+        const setItem = (patch: Partial<Outgoing> | null) =>
+          set((s) => ({
+            outbox: {
+              ...s.outbox,
+              [slug]: (s.outbox[slug] ?? []).flatMap((o) => (o.key !== item.key ? [o] : patch ? [{ ...o, ...patch }] : [])),
+            },
+          }));
+        setItem({ status: 'sending' });
+        try {
+          if (!get().friends.includes(slug) && !(await get().addFriend(slug))) throw new Error('could not add friend');
+          const { message } = await asUser(() =>
+            api.send(get().userId, slug, { text: item.text, image: item.dataUrl }),
+          );
+          const media = item.media;
+          set((s) => ({
+            threads: { ...s.threads, [slug]: merge(s.threads[slug], [message]) },
+            sentMedia: media ? { ...s.sentMedia, [message.id]: media } : s.sentMedia,
+          }));
+          setItem(null);
+        } catch (e) {
+          console.warn('[peek] send failed', e);
+          setItem({ status: 'failed' });
         }
       };
 
       return {
-        friends: SEED_FRIENDS,
-        threads: Object.fromEntries(SEED_FRIENDS.map((id, i) => [id, greetingThread(id, Date.now() - (i + 1) * 2.3 * HOUR)])),
-        unread: { dani: 1, finn: 1 },
-        streaks: { dani: 14, eli: 6, rae: 31, finn: 3 },
-        seenStories: {},
+        // EXPO_PUBLIC_PEEK_USER_ID pins a fresh install to a known test user; unset, each install makes its own.
+        userId: process.env.EXPO_PUBLIC_PEEK_USER_ID || newId(),
+        name: '',
+        characters: [],
+        friends: [],
+        threads: {},
+        synced: {},
+        lastSeen: {},
+        seenSnaps: {},
         expiry: {},
+        viewedAt: {},
+        saved: {},
+        sentMedia: {},
+        outbox: {},
         typing: {},
-        failed: {},
+        readThrough: {},
+        charactersError: false,
+        hydrated: false,
 
-        addFriend: (id) => {
-          if (get().friends.includes(id)) return;
-          haptic.success();
-          set((s) => ({
-            friends: [id, ...s.friends],
-            threads: { ...s.threads, [id]: s.threads[id]?.some((m) => !m.hidden) ? s.threads[id] : greetingThread(id) },
-            unread: { ...s.unread, [id]: 1 },
-          }));
+        setName: async (name) => {
+          const clean = name.trim();
+          if (!clean) return;
+          // Save it on the server first, so a failure leaves you where you were.
+          await api.putUser(get().userId, clean, deviceTimezone());
+          userReady = Promise.resolve();
+          set({ name: clean });
         },
 
-        removeFriend: (id) => set((s) => ({ friends: s.friends.filter((f) => f !== id) })),
-
-        markRead: (id) => {
-          if (get().unread[id]) set((s) => ({ unread: { ...s.unread, [id]: 0 } }));
+        loadCharacters: async () => {
+          try {
+            const characters = await api.characters();
+            set({ characters, charactersError: false });
+          } catch (e) {
+            console.warn('[peek] could not load characters', e);
+            set({ charactersError: true });
+          }
         },
 
-        markStorySeen: (storyId) => {
-          if (!get().seenStories[storyId]) set((s) => ({ seenStories: { ...s.seenStories, [storyId]: true } }));
-        },
-
-        send: (id, text, media, attachment) => {
-          if (!getPersona(id) || (!text.trim() && !media)) return;
-          haptic.send();
-          append(id, { id: uid(), from: 'me', text: text.trim(), at: Date.now(), media });
-          set((s) => ({ streaks: { ...s.streaks, [id]: Math.max(1, s.streaks[id] ?? 0) } }));
-          void requestReply(id, attachment);
-        },
-
-        retry: (id) => void requestReply(id),
-
-        setExpiry: (id, expiry) => set((s) => ({ expiry: { ...s.expiry, [id]: expiry } })),
-
-        toggleSaved: (id, messageId) =>
-          set((s) => ({
-            threads: { ...s.threads, [id]: (s.threads[id] ?? []).map((m) => (m.id === messageId ? { ...m, saved: !m.saved } : m)) },
-          })),
-
-        leaveChat: (id) => {
-          const now = Date.now();
+        syncFriends: async () => {
+          const list = await asUser(() => api.friends(get().userId));
           set((s) => {
-            const viewed = (s.threads[id] ?? []).map((m) => (m.viewedAt === undefined ? { ...m, viewedAt: now } : m));
-            return { threads: { ...s.threads, [id]: expire(viewed, s.expiry[id] ?? 'view', now) } };
+            // Friends carry the character too; keep the cast current with what they say.
+            const bySlug = new Map(s.characters.map((c) => [c.slug, c]));
+            for (const { lastMessage: _last, typing: _typing, readThrough: _read, ...c } of list) bySlug.set(c.slug, c);
+            const friends = list.map((f) => f.slug);
+            return {
+              friends: [...[...adding].filter((slug) => !friends.includes(slug)), ...friends],
+              characters: [...bySlug.values()],
+              typing: Object.fromEntries(list.map((f) => [f.slug, f.typing])),
+              readThrough: { ...s.readThrough, ...Object.fromEntries(list.map((f) => [f.slug, f.readThrough])) },
+            };
           });
+          await Promise.all(
+            list.filter((f) => f.lastMessage && f.lastMessage.id > (get().synced[f.slug] ?? 0)).map((f) => get().syncThread(f.slug)),
+          );
         },
 
-        sweep: () => {
+        syncThread: (slug) => {
+          const running = inflight.get(slug);
+          if (running) return running;
+          const run = (async () => {
+            const { userId } = get();
+            const start = get().synced[slug] ?? 0;
+            const fresh: ChatMessage[] = [];
+            let typing = false;
+            let read = 0;
+            for (let after = start; ; ) {
+              const page = await asUser(() => api.messages(userId, slug, after));
+              fresh.push(...page.messages);
+              typing = page.typing;
+              read = page.readThrough;
+              if (page.messages.length < PAGE) break;
+              after = page.messages[page.messages.length - 1].id;
+            }
+            const theirs = fresh.filter((m) => m.sender === 'character');
+            set((s) => {
+              const live = { typing: { ...s.typing, [slug]: typing }, readThrough: { ...s.readThrough, [slug]: read } };
+              if (fresh.length === 0) return live;
+              return {
+                ...live,
+                threads: { ...s.threads, [slug]: merge(s.threads[slug], fresh) },
+                synced: { ...s.synced, [slug]: Math.max(start, ...fresh.map((m) => m.id)) },
+              };
+            });
+            return start === 0 ? 0 : theirs.length;
+          })().finally(() => inflight.delete(slug));
+          inflight.set(slug, run);
+          return run;
+        },
+
+        addFriend: async (slug) => {
+          if (get().friends.includes(slug)) return true;
+          haptic.success();
+          adding.add(slug);
+          set((s) => ({ friends: [slug, ...s.friends] }));
+          try {
+            await asUser(() => api.addFriend(get().userId, slug));
+            return true;
+          } catch (e) {
+            console.warn('[peek] could not add friend', e);
+            set((s) => ({ friends: s.friends.filter((f) => f !== slug) }));
+            return false;
+          } finally {
+            adding.delete(slug);
+          }
+        },
+
+        send: (slug, { text, media, attachment }) => {
+          const clean = text?.trim() || undefined;
+          const dataUrl = attachment && `data:${attachment.mediaType};base64,${attachment.base64}`;
+          // A video with no readable frame has nothing the friend can see, so it can't go alone.
+          if (!clean && !dataUrl) return;
+          haptic.send();
+          const item: Outgoing = { key: newId(), text: clean, media: dataUrl ? media : undefined, dataUrl, status: 'sending', at: Date.now() };
+          set((s) => ({ outbox: { ...s.outbox, [slug]: [...(s.outbox[slug] ?? []), item] } }));
+          void deliver(slug, item);
+        },
+
+        retry: (slug, key) => {
+          const item = get().outbox[slug]?.find((o) => o.key === key);
+          if (item) void deliver(slug, item);
+        },
+
+        discard: (slug, key) =>
+          set((s) => ({ outbox: { ...s.outbox, [slug]: (s.outbox[slug] ?? []).filter((o) => o.key !== key) } })),
+
+        markSeen: (slug) => {
+          const newest = get().threads[slug]?.at(-1)?.id ?? 0;
+          if (newest > (get().lastSeen[slug] ?? 0)) set((s) => ({ lastSeen: { ...s.lastSeen, [slug]: newest } }));
+        },
+
+        markSnapSeen: (id) => {
+          if (!get().seenSnaps[id]) set((s) => ({ seenSnaps: { ...s.seenSnaps, [id]: true } }));
+        },
+
+        setExpiry: (slug, expiry) => set((s) => ({ expiry: { ...s.expiry, [slug]: expiry } })),
+
+        toggleSaved: (id) =>
+          set((s) => {
+            const { [id]: was, ...rest } = s.saved;
+            return { saved: was ? rest : { ...rest, [id]: true } };
+          }),
+
+        leaveChat: (slug) => {
           const now = Date.now();
-          set((s) => ({
-            threads: Object.fromEntries(Object.entries(s.threads).map(([id, t]) => [id, expire(t, s.expiry[id] ?? 'view', now)])),
-          }));
+          const fresh = (get().threads[slug] ?? []).filter((m) => get().viewedAt[m.id] === undefined);
+          if (fresh.length) set((s) => ({ viewedAt: { ...s.viewedAt, ...Object.fromEntries(fresh.map((m) => [m.id, now])) } }));
         },
       };
     },
     {
       name: 'peek-store-v6',
-      storage: createJSONStorage(() => AsyncStorage),
-      partialize: ({ typing: _typing, failed: _failed, ...rest }) => rest,
+      storage: createJSONStorage(() => (onServer ? serverStorage : AsyncStorage)),
+      partialize: ({ outbox: _o, typing: _t, charactersError: _c, hydrated: _h, ...rest }) => rest,
+      // The server renders the splash state; the device decides once its storage has loaded.
+      onRehydrateStorage: () => () => {
+        if (!onServer) usePeek.setState({ hydrated: true });
+      },
     },
   ),
 );
 
+/* ───────────────────────── Derived ───────────────────────── */
+
+export const useCharacter = (slug: string | undefined) => usePeek((s) => s.characters.find((c) => c.slug === slug));
+
+export const lastMessage = (thread: ChatMessage[] | undefined) => thread?.[thread.length - 1];
+
+export const atOf = (m: { sentAt: string }) => Date.parse(m.sentAt);
+
+const DAY = 24 * 3_600_000;
+
+/** Whether a message has disappeared from your chat by its rule. The friend still remembers it. */
+export function isGone(
+  m: ChatMessage,
+  s: { expiry: Record<string, Expiry>; viewedAt: Record<string, number>; saved: Record<string, true> },
+  slug: string,
+  now = Date.now(),
+) {
+  const viewed = s.viewedAt[m.id];
+  if (viewed === undefined || s.saved[m.id]) return false;
+  const rule = s.expiry[slug] ?? 'view';
+  return rule === 'view' || (rule === 'day' && now - viewed >= DAY);
+}
+
+/** A message in a chat list's preview line. */
+export const preview = (m: ChatMessage) => m.text ?? (m.image ? 'Sent a snap' : '');
+
+/** Their messages you haven't seen yet. */
+export function unreadCount(thread: ChatMessage[] | undefined, lastSeen: number | undefined) {
+  return (thread ?? []).filter((m) => m.sender === 'character' && m.id > (lastSeen ?? 0)).length;
+}
+
+/** Snaps they've sent you, oldest first. */
+export const snapsFrom = (thread: ChatMessage[] | undefined) =>
+  (thread ?? []).filter((m): m is ChatMessage & { image: string } => m.sender === 'character' && !!m.image);
+
+/** Their snaps from the last day: their story. */
+export const storyOf = (thread: ChatMessage[] | undefined, now = Date.now()) =>
+  snapsFrom(thread).filter((m) => now - atOf(m) < DAY);
+
+export const isSnapSeen = (m: ChatMessage, seenSnaps: Record<string, true>, lastSeen: number | undefined) =>
+  !!seenSnaps[m.id] || m.id <= (lastSeen ?? 0);
+
+/**
+ * What a chat shows while you wait: their typing dots whenever they're writing to you, and under
+ * your last message "Delivered" until they've read it, then "Read".
+ */
+export type ChatStatus = { kind: 'typing' } | { kind: 'delivered' } | { kind: 'read' };
+
+export function chatStatus(thread: ChatMessage[] | undefined, readThrough: number | undefined, typing: boolean | undefined): ChatStatus | null {
+  if (typing) return { kind: 'typing' };
+  const last = thread?.at(-1);
+  if (!last || last.sender !== 'user') return null;
+  return last.id <= (readThrough ?? 0) ? { kind: 'read' } : { kind: 'delivered' };
+}
+
+const dayKey = (t: number) => {
+  const d = new Date(t);
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+};
+
+/** Days in a row, up to today or yesterday, on which you both sent something. */
+export function streakOf(thread: ChatMessage[] | undefined) {
+  const mine = new Set<string>();
+  const theirs = new Set<string>();
+  for (const m of thread ?? []) (m.sender === 'user' ? mine : theirs).add(dayKey(atOf(m)));
+  const both = (t: number) => mine.has(dayKey(t)) && theirs.has(dayKey(t));
+  const day = 86_400_000;
+  let t = Date.now();
+  if (!both(t)) t -= day;
+  let n = 0;
+  while (both(t)) {
+    n++;
+    t -= day;
+  }
+  return n;
+}
+
 /** Snapchat allows eight best friends. */
 export const BEST_FRIEND_SLOTS = 8;
 
-/**
- * Best friends, most-talked-to first: the people you text the most, with streaks
- * breaking ties and keeping a friend ranked on a quiet day.
- */
-export function rankBestFriends(friends: string[], threads: Record<string, Message[]>, streaks: Record<string, number>) {
-  const score = (id: string) => (threads[id] ?? []).filter((m) => m.from === 'me').length * 3 + (streaks[id] ?? 0);
+/** Best friends, most-talked-to first: the people you text the most, with streaks breaking ties. */
+export function rankBestFriends(friends: string[], threads: Record<string, ChatMessage[]>) {
+  const score = (slug: string) => (threads[slug] ?? []).filter((m) => m.sender === 'user').length * 3 + streakOf(threads[slug]);
   return [...friends].sort((a, b) => score(b) - score(a)).slice(0, BEST_FRIEND_SLOTS);
 }
-
-/** The latest message, including one that has since disappeared (for the time and who spoke last). */
-export const lastMessage = (thread: Message[] | undefined) => thread?.[thread.length - 1];
 
 export function timeAgo(at: number) {
   const m = Math.floor((Date.now() - at) / 60_000);
@@ -216,3 +430,4 @@ export function timeAgo(at: number) {
   if (h < 24) return `${h}h`;
   return `${Math.floor(h / 24)}d`;
 }
+

@@ -12,8 +12,8 @@ import { Icon } from '@/components/Icon';
 import { IconButton } from '@/components/IconButton';
 import { Tap } from '@/components/Tap';
 import { Colors, Font, Gutter, inputReset, NavHeight, onPhoto, TabBarSpace, Type } from '@/constants/theme';
-import { avatarUri, CATEGORIES, coverUri, PERSONAS, type Persona } from '@/data/personas';
-import { usePeek } from '@/store/peek';
+import type { Character } from '@/lib/api';
+import { storyOf, usePeek } from '@/store/peek';
 
 type Mode = 'For you' | 'Browse';
 const MODES: Mode[] = ['For you', 'Browse'];
@@ -66,12 +66,14 @@ export default function DiscoverScreen() {
 
 function Feed() {
   const [height, setHeight] = useState(0);
+  const characters = usePeek((s) => s.characters);
   return (
     <View style={styles.screen} onLayout={(e) => setHeight(e.nativeEvent.layout.height)}>
+      {characters.length === 0 && <Unavailable />}
       {height > 0 && (
         <FlatList
-          data={PERSONAS}
-          keyExtractor={(p) => p.id}
+          data={characters}
+          keyExtractor={(c) => c.slug}
           pagingEnabled
           decelerationRate="fast"
           disableIntervalMomentum
@@ -79,45 +81,60 @@ function Feed() {
           getItemLayout={(_, index) => ({ length: height, offset: height * index, index })}
           initialNumToRender={2}
           windowSize={3}
-          renderItem={({ item }) => <FeedPage persona={item} height={height} />}
+          renderItem={({ item }) => <FeedPage character={item} height={height} />}
         />
       )}
     </View>
   );
 }
 
-function FeedPage({ persona: p, height }: { persona: Persona; height: number }) {
+function FeedPage({ character: c, height }: { character: Character; height: number }) {
   const insets = useSafeAreaInsets();
-  const added = usePeek((s) => s.friends.includes(p.id));
+  const added = usePeek((s) => s.friends.includes(c.slug));
+  const hasStory = usePeek((s) => storyOf(s.threads[c.slug]).length > 0);
   const addFriend = usePeek((s) => s.addFriend);
 
   return (
     <View style={{ height }}>
-      <Image source={{ uri: coverUri(p) }} style={StyleSheet.absoluteFill} contentFit="cover" transition={150} />
+      <Image source={{ uri: c.photo }} style={StyleSheet.absoluteFill} contentFit="cover" contentPosition="top" transition={150} />
       <LinearGradient colors={['rgba(0,0,0,0.45)', 'rgba(0,0,0,0)']} style={styles.scrimTop} pointerEvents="none" />
       <LinearGradient colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.6)', 'rgba(0,0,0,0.94)']} locations={[0, 0.45, 1]} style={styles.scrimBottom} pointerEvents="none" />
 
       <View style={[styles.caption, { paddingBottom: insets.bottom + TabBarSpace }]}>
-        <Tap onPress={() => openProfile(p.id)} style={{ alignSelf: 'flex-start' }} accessibilityLabel={`${p.name}'s profile`}>
-          <Text style={[Type.large, onPhoto]}>{p.name}</Text>
+        <Tap onPress={() => openProfile(c.slug)} style={{ alignSelf: 'flex-start' }} accessibilityLabel={`${c.first}'s profile`}>
+          <Text style={[Type.large, onPhoto]}>{c.first}</Text>
           <Text style={[Type.sub, onPhoto, { color: 'rgba(255,255,255,0.78)' }]}>
-            {p.role} · {p.city} · AI
+            {c.age} · {c.home}
           </Text>
         </Tap>
         <Text style={[Type.body, onPhoto, { marginTop: 8 }]} numberOfLines={2}>
-          {p.tagline}
+          {c.tagline}
         </Text>
         <View style={styles.actions}>
           {added ? (
-            <Button title="Message" onPress={() => openChat(p.id)} style={{ flex: 1 }} />
+            <Button title="Message" onPress={() => openChat(c.slug)} style={{ flex: 1 }} />
           ) : (
-            <Button title="Add friend" haptics="none" onPress={() => addFriend(p.id)} style={{ flex: 1 }} />
+            <Button title="Add friend" haptics="none" onPress={() => addFriend(c.slug)} style={{ flex: 1 }} />
           )}
-          <IconButton icon="play" label="Story" size={50} onPress={() => openStory(p.id)} />
-          <IconButton icon="share" label="Share" size={50} onPress={() => Share.share({ message: `Meet ${p.name} on Peek. ${p.tagline}` })} />
+          {hasStory && <IconButton icon="play" label="Story" size={50} onPress={() => openStory(c.slug)} />}
+          <IconButton icon="share" label="Share" size={50} onPress={() => Share.share({ message: `Meet ${c.first} on Peek. ${c.tagline}` })} />
         </View>
       </View>
     </View>
+  );
+}
+
+/** No one to show: still loading, or the server couldn't be reached. */
+function Unavailable() {
+  const failed = usePeek((s) => s.charactersError);
+  const loadCharacters = usePeek((s) => s.loadCharacters);
+  if (!failed) return null;
+  return (
+    <Tap style={styles.unavailable} onPress={loadCharacters} accessibilityLabel="Retry">
+      <Text style={Type.sub}>
+        Couldn’t reach Peek. <Text style={{ color: Colors.text, fontWeight: '600' }}>Tap to retry</Text>
+      </Text>
+    </Tap>
   );
 }
 
@@ -126,16 +143,12 @@ function FeedPage({ persona: p, height }: { persona: Persona; height: number }) 
 function Browse({ topInset }: { topInset: number }) {
   const insets = useSafeAreaInsets();
   const [query, setQuery] = useState('');
-  const [category, setCategory] = useState<(typeof CATEGORIES)[number]>('All');
+  const characters = usePeek((s) => s.characters);
 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return PERSONAS.filter(
-      (p) =>
-        (category === 'All' || p.category === category) &&
-        (!q || [p.name, p.role, p.city, p.category, p.tagline].some((s) => s.toLowerCase().includes(q))),
-    );
-  }, [query, category]);
+    return characters.filter((c) => !q || [c.name, c.home, c.does, c.tagline].some((s) => s.toLowerCase().includes(q)));
+  }, [query, characters]);
 
   return (
     <ScrollView
@@ -157,43 +170,35 @@ function Browse({ topInset }: { topInset: number }) {
           clearButtonMode="while-editing"
         />
       </View>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.cats} keyboardShouldPersistTaps="handled">
-        {CATEGORIES.map((c) => {
-          const active = c === category;
-          return (
-            <Tap key={c} feedback="none" haptics="select" onPress={() => setCategory(c)} style={[styles.cat, active && styles.catOn]}>
-              <Text style={[Type.sub, { color: active ? '#000000' : Colors.text, fontWeight: active ? '600' : '400' }]}>{c}</Text>
-            </Tap>
-          );
-        })}
-      </ScrollView>
+      <View style={{ height: 12 }} />
 
-      {results.map((p) => (
-        <PersonRow key={p.id} persona={p} />
+      {results.map((c) => (
+        <PersonRow key={c.slug} character={c} />
       ))}
-      {results.length === 0 && <Text style={[Type.sub, styles.none]}>No one matches{query ? ` “${query}”` : ''}.</Text>}
+      {results.length === 0 && characters.length > 0 && <Text style={[Type.sub, styles.none]}>No one matches “{query}”.</Text>}
+      {characters.length === 0 && <Unavailable />}
     </ScrollView>
   );
 }
 
-function PersonRow({ persona: p }: { persona: Persona }) {
-  const added = usePeek((s) => s.friends.includes(p.id));
+function PersonRow({ character: c }: { character: Character }) {
+  const added = usePeek((s) => s.friends.includes(c.slug));
   const addFriend = usePeek((s) => s.addFriend);
   return (
-    <Tap feedback="row" style={styles.row} onPress={() => openProfile(p.id)} accessibilityLabel={p.name}>
-      <Avatar uri={avatarUri(p)} size={56} />
+    <Tap feedback="row" style={styles.row} onPress={() => openProfile(c.slug)} accessibilityLabel={c.first}>
+      <Avatar uri={c.avatar} size={56} />
       <View style={styles.rowBody}>
         <Text style={Type.name} numberOfLines={1}>
-          {p.name}
+          {c.first}
         </Text>
         <Text style={Type.sub} numberOfLines={1}>
-          {p.role} · {p.city}
+          {c.home}
         </Text>
       </View>
       {added ? (
-        <Button title="Message" size="small" variant="secondary" onPress={() => openChat(p.id)} />
+        <Button title="Message" size="small" variant="secondary" onPress={() => openChat(c.slug)} />
       ) : (
-        <Button title="Add" size="small" haptics="none" onPress={() => addFriend(p.id)} />
+        <Button title="Add" size="small" haptics="none" onPress={() => addFriend(c.slug)} />
       )}
     </Tap>
   );
@@ -224,9 +229,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   searchInput: { flex: 1, height: '100%', fontFamily: Font, color: Colors.text, fontSize: 17, letterSpacing: -0.35 },
-  cats: { paddingHorizontal: 16, gap: 8, paddingTop: 14, paddingBottom: 12 },
-  cat: { height: 36, borderRadius: 18, paddingHorizontal: 16, backgroundColor: Colors.surface, alignItems: 'center', justifyContent: 'center' },
-  catOn: { backgroundColor: Colors.text },
+  unavailable: { alignItems: 'center', paddingTop: 160 },
   row: { height: 78, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: Gutter },
   rowBody: { flex: 1, gap: 3 },
   none: { textAlign: 'center', paddingTop: 48 },

@@ -1,0 +1,8 @@
+node_modules/
+data/
+.pgdata/
+.env
+.wrangler/
+.dev.vars
+src/roster.gen.ts
+worker-configuration.d.ts
