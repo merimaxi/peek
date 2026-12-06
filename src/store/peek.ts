@@ -8,20 +8,40 @@ import { haptic } from '@/lib/haptics';
 /**
  * Peek's client state. The server (the agents API) owns friends and chats; this store keeps a
  * cache of them so the app opens instantly, plus what only this device knows: who you are,
- * what you've read, and messages still on their way out.
+ * what you've read, messages still on their way out, and when each chat's messages disappear.
+ *
+ * Disappearing is only about what this screen shows: the server keeps the whole conversation, so a
+ * friend still remembers what you talked about after it's gone from your chat.
  */
+
+export type Media = {
+  kind: 'photo' | 'video';
+  uri: string;
+  /** Width divided by height. */
+  aspect: number;
+  /** Still frame to show for a video. */
+  poster?: string;
+  /** Video length in milliseconds. */
+  duration?: number;
+};
+
+/** When a chat's messages disappear: after viewing (the default), 24 hours after viewing, or never. */
+export type Expiry = 'view' | 'day' | 'keep';
+
+/** The JPEG a friend looks at: the photo, or one frame of a video. */
+export type Attachment = { base64: string; mediaType: 'image/jpeg' };
 
 /** A message you sent that the server hasn't confirmed yet. */
 export type Outgoing = {
   key: string;
   text?: string;
-  /** Local photo to show while it uploads, and the data URL to retry with. */
-  image?: { uri: string; dataUrl: string };
+  /** The photo or video, shown while it uploads. */
+  media?: Media;
+  /** What the friend gets to see of it, as a data URL, kept to retry with. */
+  dataUrl?: string;
   status: 'sending' | 'failed';
   at: number;
 };
-
-/** When a character will read your last message, and which message that was. */
 
 type PeekState = {
   userId: string;
@@ -36,6 +56,14 @@ type PeekState = {
   lastSeen: Record<string, number>;
   /** Snaps opened from stories, by message id. */
   seenSnaps: Record<string, true>;
+  /** Each chat's disappearing rule; unset is 'view'. */
+  expiry: Record<string, Expiry>;
+  /** When you left a chat with each message on screen, by message id. Messages disappear counting from then. */
+  viewedAt: Record<string, number>;
+  /** Messages you held to keep past their chat's rule, by message id. */
+  saved: Record<string, true>;
+  /** Photos and videos you sent, as this device has them (the server has only a still), by message id. */
+  sentMedia: Record<string, Media>;
 
   /** Not persisted. */
   outbox: Record<string, Outgoing[]>;
@@ -52,11 +80,15 @@ type PeekState = {
   /** Fetch new messages in one chat. Resolves to how many new messages the character sent. */
   syncThread: (slug: string) => Promise<number>;
   addFriend: (slug: string) => Promise<boolean>;
-  send: (slug: string, msg: { text?: string; image?: { uri: string; dataUrl: string } }) => void;
+  send: (slug: string, msg: { text?: string; media?: Media; attachment?: Attachment }) => void;
   retry: (slug: string, key: string) => void;
   discard: (slug: string, key: string) => void;
   markSeen: (slug: string) => void;
   markSnapSeen: (id: number) => void;
+  setExpiry: (slug: string, expiry: Expiry) => void;
+  toggleSaved: (id: number) => void;
+  /** Call when the chat screen closes: everything in it counts as viewed, and starts to disappear by the chat's rule. */
+  leaveChat: (slug: string) => void;
 };
 
 const newId = () => `u-${Math.random().toString(36).slice(2, 10)}${Math.random().toString(36).slice(2, 10)}`;
@@ -127,10 +159,12 @@ export const usePeek = create<PeekState>()(
         try {
           if (!get().friends.includes(slug) && !(await get().addFriend(slug))) throw new Error('could not add friend');
           const { message } = await asUser(() =>
-            api.send(get().userId, slug, { text: item.text, image: item.image?.dataUrl }),
+            api.send(get().userId, slug, { text: item.text, image: item.dataUrl }),
           );
+          const media = item.media;
           set((s) => ({
             threads: { ...s.threads, [slug]: merge(s.threads[slug], [message]) },
+            sentMedia: media ? { ...s.sentMedia, [message.id]: media } : s.sentMedia,
           }));
           setItem(null);
         } catch (e) {
@@ -149,6 +183,10 @@ export const usePeek = create<PeekState>()(
         synced: {},
         lastSeen: {},
         seenSnaps: {},
+        expiry: {},
+        viewedAt: {},
+        saved: {},
+        sentMedia: {},
         outbox: {},
         typing: {},
         readThrough: {},
@@ -243,11 +281,13 @@ export const usePeek = create<PeekState>()(
           }
         },
 
-        send: (slug, { text, image }) => {
+        send: (slug, { text, media, attachment }) => {
           const clean = text?.trim() || undefined;
-          if (!clean && !image) return;
+          const dataUrl = attachment && `data:${attachment.mediaType};base64,${attachment.base64}`;
+          // A video with no readable frame has nothing the friend can see, so it can't go alone.
+          if (!clean && !dataUrl) return;
           haptic.send();
-          const item: Outgoing = { key: newId(), text: clean, image, status: 'sending', at: Date.now() };
+          const item: Outgoing = { key: newId(), text: clean, media: dataUrl ? media : undefined, dataUrl, status: 'sending', at: Date.now() };
           set((s) => ({ outbox: { ...s.outbox, [slug]: [...(s.outbox[slug] ?? []), item] } }));
           void deliver(slug, item);
         },
@@ -267,6 +307,20 @@ export const usePeek = create<PeekState>()(
 
         markSnapSeen: (id) => {
           if (!get().seenSnaps[id]) set((s) => ({ seenSnaps: { ...s.seenSnaps, [id]: true } }));
+        },
+
+        setExpiry: (slug, expiry) => set((s) => ({ expiry: { ...s.expiry, [slug]: expiry } })),
+
+        toggleSaved: (id) =>
+          set((s) => {
+            const { [id]: was, ...rest } = s.saved;
+            return { saved: was ? rest : { ...rest, [id]: true } };
+          }),
+
+        leaveChat: (slug) => {
+          const now = Date.now();
+          const fresh = (get().threads[slug] ?? []).filter((m) => get().viewedAt[m.id] === undefined);
+          if (fresh.length) set((s) => ({ viewedAt: { ...s.viewedAt, ...Object.fromEntries(fresh.map((m) => [m.id, now])) } }));
         },
       };
     },
@@ -290,6 +344,24 @@ export const lastMessage = (thread: ChatMessage[] | undefined) => thread?.[threa
 
 export const atOf = (m: { sentAt: string }) => Date.parse(m.sentAt);
 
+const DAY = 24 * 3_600_000;
+
+/** Whether a message has disappeared from your chat by its rule. The friend still remembers it. */
+export function isGone(
+  m: ChatMessage,
+  s: { expiry: Record<string, Expiry>; viewedAt: Record<string, number>; saved: Record<string, true> },
+  slug: string,
+  now = Date.now(),
+) {
+  const viewed = s.viewedAt[m.id];
+  if (viewed === undefined || s.saved[m.id]) return false;
+  const rule = s.expiry[slug] ?? 'view';
+  return rule === 'view' || (rule === 'day' && now - viewed >= DAY);
+}
+
+/** A message in a chat list's preview line. */
+export const preview = (m: ChatMessage) => m.text ?? (m.image ? 'Sent a snap' : '');
+
 /** Their messages you haven't seen yet. */
 export function unreadCount(thread: ChatMessage[] | undefined, lastSeen: number | undefined) {
   return (thread ?? []).filter((m) => m.sender === 'character' && m.id > (lastSeen ?? 0)).length;
@@ -299,10 +371,9 @@ export function unreadCount(thread: ChatMessage[] | undefined, lastSeen: number 
 export const snapsFrom = (thread: ChatMessage[] | undefined) =>
   (thread ?? []).filter((m): m is ChatMessage & { image: string } => m.sender === 'character' && !!m.image);
 
-const STORY_WINDOW = 24 * 3_600_000;
 /** Their snaps from the last day: their story. */
 export const storyOf = (thread: ChatMessage[] | undefined, now = Date.now()) =>
-  snapsFrom(thread).filter((m) => now - atOf(m) < STORY_WINDOW);
+  snapsFrom(thread).filter((m) => now - atOf(m) < DAY);
 
 export const isSnapSeen = (m: ChatMessage, seenSnaps: Record<string, true>, lastSeen: number | undefined) =>
   !!seenSnaps[m.id] || m.id <= (lastSeen ?? 0);
@@ -360,4 +431,3 @@ export function timeAgo(at: number) {
   return `${Math.floor(h / 24)}d`;
 }
 
-/** When something will happen, to follow a verb: "at 9:40 PM", "tomorrow at 7:10 AM", "on Mon at 7:10 AM". */

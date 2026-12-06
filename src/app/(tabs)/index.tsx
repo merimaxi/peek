@@ -5,13 +5,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Avatar } from '@/components/Avatar';
 import { Button } from '@/components/Button';
-import { CircleButton } from '@/components/CircleButton';
 import { Icon } from '@/components/Icon';
+import { IconButton } from '@/components/IconButton';
 import { Tap } from '@/components/Tap';
-import { Colors, Gutter, NavHeight, Type } from '@/constants/theme';
+import { Colors, Gutter, TabBarSpace, Type } from '@/constants/theme';
 import type { Character, ChatMessage } from '@/lib/api';
 import { useNow } from '@/lib/hooks';
-import { atOf, chatStatus, isSnapSeen, lastMessage, storyOf, streakOf, timeAgo, unreadCount, usePeek } from '@/store/peek';
+import { atOf, chatStatus, isGone, isSnapSeen, lastMessage, storyOf, streakOf, timeAgo, unreadCount, usePeek } from '@/store/peek';
 
 const openBrowse = () => router.navigate({ pathname: '/discover', params: { mode: 'browse' } });
 
@@ -43,19 +43,21 @@ export default function ChatsScreen() {
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
-      <View style={styles.header}>
-        <Text style={Type.h1}>Chats</Text>
-        <View style={styles.headerActions}>
-          <CircleButton icon="search" label="Search" onPress={openBrowse} />
-          <CircleButton icon="addPerson" label="Add friends" onPress={openBrowse} />
-        </View>
-      </View>
       <FlatList
         data={rows}
         keyExtractor={(c) => c.slug}
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={Colors.text2} />}
-        ListHeaderComponent={<Stories characters={rows} />}
+        contentContainerStyle={{ paddingBottom: insets.bottom + TabBarSpace }}
+        ListHeaderComponent={
+          <>
+            <View style={styles.header}>
+              <Text style={Type.large}>Chats</Text>
+              <IconButton icon="addPerson" label="Add friends" onPress={openBrowse} />
+            </View>
+            <Stories characters={rows} />
+          </>
+        }
         renderItem={({ item }) => <ChatRow character={item} now={now} />}
         ListEmptyComponent={<Empty />}
       />
@@ -86,8 +88,8 @@ function Stories({ characters }: { characters: Character[] }) {
           style={styles.story}
           onPress={() => router.push({ pathname: '/story/[id]', params: { id: c.slug } })}
           accessibilityLabel={`${c.first}'s story`}>
-          <Avatar uri={c.avatar} size={56} ring={fresh ? 'new' : 'seen'} />
-          <Text style={[Type.sub, styles.storyName]} numberOfLines={1}>
+          <Avatar uri={c.avatar} size={62} ring={fresh ? 'new' : 'seen'} />
+          <Text style={[Type.caption, fresh && { color: Colors.text }]} numberOfLines={1}>
             {c.first}
           </Text>
         </Tap>
@@ -96,10 +98,13 @@ function Stories({ characters }: { characters: Character[] }) {
   );
 }
 
-function previewOf(m: ChatMessage) {
+/** What the row says under the name. Once a message has disappeared, only its status is left. */
+function previewOf(m: ChatMessage | undefined, gone: boolean) {
+  if (!m) return 'Say hi';
   const mine = m.sender === 'user';
-  if (m.image) return mine ? 'You sent a snap' : 'Sent you a snap';
-  return `${mine ? 'You: ' : ''}${m.text ?? ''}`;
+  if (gone) return mine ? 'Opened' : 'Received';
+  const what = m.text || 'Photo';
+  return mine ? `You: ${what}` : what;
 }
 
 function ChatRow({ character: c, now }: { character: Character; now: number }) {
@@ -109,6 +114,7 @@ function ChatRow({ character: c, now }: { character: Character; now: number }) {
   const readThrough = usePeek((s) => s.readThrough[c.slug]);
   const sending = usePeek((s) => s.outbox[c.slug]?.at(-1));
   const last = lastMessage(thread);
+  const gone = usePeek((s) => !!last && isGone(last, s, c.slug, now));
   const streak = streakOf(thread);
   const waiting = chatStatus(thread, readThrough, typing);
 
@@ -117,10 +123,10 @@ function ChatRow({ character: c, now }: { character: Character; now: number }) {
       ? 'Not sent. Tap to retry'
       : 'Sending…'
     : waiting?.kind === 'typing'
-      ? 'Typing…'
-      : last
-        ? previewOf(last)
-        : 'New friend';
+      ? 'typing…'
+      : waiting?.kind === 'read' && gone
+        ? 'Read'
+        : previewOf(last, gone);
 
   return (
     <Tap
@@ -128,32 +134,28 @@ function ChatRow({ character: c, now }: { character: Character; now: number }) {
       style={styles.row}
       onPress={() => router.push({ pathname: '/chat/[id]', params: { id: c.slug } })}
       accessibilityLabel={`${c.first}${unread ? ', unread' : ''}`}>
-      <Avatar uri={c.avatar} size={52} />
+      <Avatar uri={c.avatar} size={56} />
       <View style={styles.rowBody}>
-        <View style={styles.nameRow}>
-          <Text style={Type.name} numberOfLines={1}>
+        <View style={styles.line}>
+          <Text style={[Type.name, { flexShrink: 1 }]} numberOfLines={1}>
             {c.first}
           </Text>
           {streak > 0 && (
             <View style={styles.streak}>
-              <Icon name="flame" size={12} color={Colors.text2} />
-              <Text style={[Type.sub, { fontSize: 13 }]}>{streak}</Text>
+              <Icon name="flame" size={12} color={Colors.text3} />
+              <Text style={[Type.caption, { color: Colors.text3 }]}>{streak}</Text>
             </View>
           )}
+          <View style={{ flex: 1 }} />
+          {last && <Text style={[Type.caption, { color: Colors.text3 }]}>{timeAgo(atOf(last))}</Text>}
         </View>
-        <View style={styles.previewRow}>
-          <Text style={[Type.sub, styles.preview, unread && styles.previewNew]} numberOfLines={1}>
+        <View style={styles.line}>
+          <Text style={[Type.sub, { flex: 1 }, unread && { color: Colors.text }]} numberOfLines={1}>
             {preview}
           </Text>
-          {last && !sending && waiting?.kind !== 'typing' && (
-            <Text style={[Type.sub, styles.time]} numberOfLines={1}>
-              {' · '}
-              {timeAgo(atOf(last))}
-            </Text>
-          )}
+          {unread && <View style={styles.dot} />}
         </View>
       </View>
-      {unread && <View style={styles.dot} />}
     </Tap>
   );
 }
@@ -161,8 +163,8 @@ function ChatRow({ character: c, now }: { character: Character; now: number }) {
 function Empty() {
   return (
     <View style={styles.empty}>
-      <Text style={Type.name}>No chats yet</Text>
-      <Text style={[Type.sub, styles.emptyBody]}>Add someone to start talking.</Text>
+      <Text style={Type.title}>No chats yet</Text>
+      <Text style={[Type.sub, styles.emptyBody]}>Add someone and say hi.</Text>
       <Button title="Find people" onPress={() => router.navigate('/discover')} />
     </View>
   );
@@ -170,23 +172,17 @@ function Empty() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
-  header: { height: NavHeight, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: Gutter, paddingRight: 8 },
-  headerActions: { flexDirection: 'row', alignItems: 'center' },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: Gutter, paddingRight: 16, paddingTop: 8, paddingBottom: 6 },
 
-  stories: { paddingHorizontal: Gutter - 4, paddingTop: 10, paddingBottom: 14, gap: 12 },
-  story: { width: 66, alignItems: 'center', gap: 6 },
-  storyName: { fontSize: 12 },
+  stories: { paddingHorizontal: Gutter - 5, paddingTop: 12, paddingBottom: 18, gap: 10 },
+  story: { width: 76, alignItems: 'center', gap: 7 },
 
-  row: { height: 72, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: Gutter },
-  rowBody: { flex: 1, gap: 2 },
-  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  row: { height: 78, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: Gutter },
+  rowBody: { flex: 1, gap: 3 },
+  line: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   streak: { flexDirection: 'row', alignItems: 'center', gap: 2 },
-  previewRow: { flexDirection: 'row', alignItems: 'center' },
-  preview: { flexShrink: 1 },
-  time: { flexShrink: 0 },
-  previewNew: { color: Colors.text, fontWeight: '500' },
   dot: { width: 9, height: 9, borderRadius: 5, backgroundColor: Colors.accent },
 
-  empty: { alignItems: 'center', paddingTop: 120, gap: 4 },
-  emptyBody: { marginBottom: 20 },
+  empty: { alignItems: 'center', paddingTop: 140, gap: 6 },
+  emptyBody: { marginBottom: 22 },
 });

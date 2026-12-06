@@ -57,7 +57,17 @@ export default function RootLayout() {
               name="story/[id]"
               options={{ presentation: 'transparentModal', animation: 'fade', animationDuration: 120, contentStyle: { backgroundColor: 'transparent' } }}
             />
-            <Stack.Screen name="photo" options={{ presentation: 'transparentModal', animation: 'fade', animationDuration: 120 }} />
+            <Stack.Screen
+              name="chat-options/[id]"
+              options={{
+                presentation: 'formSheet',
+                sheetAllowedDetents: [0.42],
+                sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
+                contentStyle: { backgroundColor: Colors.surface },
+              }}
+            />
+            <Stack.Screen name="media/[id]" options={{ presentation: 'fullScreenModal', animation: 'fade' }} />
           </Stack.Protected>
           <Stack.Protected guard={!named}>
             <Stack.Screen name="welcome" />

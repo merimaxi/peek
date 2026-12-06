@@ -31,7 +31,7 @@ export default function WelcomeScreen() {
       style={[styles.screen, { paddingTop: insets.top + 96, paddingBottom: Math.max(insets.bottom, 16) }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View style={styles.body}>
-        <Text style={Type.h1}>What’s your name?</Text>
+        <Text style={Type.large}>What’s your name?</Text>
         <Text style={Type.sub}>It’s what your friends on Peek will call you.</Text>
         <TextInput
           value={draft}
@@ -59,12 +59,12 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg, paddingHorizontal: Gutter, justifyContent: 'space-between' },
   body: { gap: 6 },
   input: {
-    height: 48,
+    height: 50,
     marginTop: 24,
     marginBottom: 6,
-    borderRadius: 8,
-    backgroundColor: Colors.fill,
-    paddingHorizontal: 14,
+    borderRadius: 25,
+    backgroundColor: Colors.surface,
+    paddingHorizontal: 18,
     fontFamily: Font,
     color: Colors.text,
     fontSize: 17,

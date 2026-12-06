@@ -20,34 +20,44 @@ Press `i` for the iOS simulator, `a` for Android, or `w` for web.
 | `src/app/welcome.tsx` | First launch: asks your name once |
 | `src/app/(tabs)/index.tsx` | Chats: stories row and the chat list |
 | `src/app/(tabs)/discover.tsx` | Discover: full-screen For You feed and Browse (search, quick add) |
-| `src/app/(tabs)/me.tsx` | Your name, stats and the ranked best friends list (up to 8) |
-| `src/app/chat/[id].tsx` | Conversation: texts and snaps both ways |
-| `src/app/photo.tsx` | A snap from a chat, full screen |
-| `src/app/persona/[id].tsx` | Friend profile, with the snaps they've sent you |
+| `src/app/(tabs)/me.tsx` | Your name, friends, streak and the ranked best friends list (up to 8) |
+| `src/app/chat/[id].tsx` | Conversation: text, photos, video, disappearing messages |
+| `src/app/chat-options/[id].tsx` | Sheet for when a chat's messages disappear |
+| `src/app/media/[id].tsx` | Full-screen photo and video viewer |
+| `src/app/persona/[id].tsx` | Friend profile: bio, starters to ask, the snaps they've sent you |
 | `src/app/story/[id].tsx` | Story viewer: their snaps to you from the last day |
 | `src/lib/api.ts` | Client side of the agents API |
-| `src/lib/snap.ts` | Take or pick a photo and shrink it for upload |
-| `src/store/peek.ts` | Cache of friends and chats, your id and name, what you've read (Zustand, persisted) |
+| `src/lib/media.ts` | Camera and photo library picker; shrinks a photo (or a video's frame) for upload |
+| `src/store/peek.ts` | Cache of friends and chats, your id and name, what you've read, expiry rules (Zustand, persisted) |
 | `src/constants/theme.ts` | Design tokens and the rules of the system |
 
 ## Design
 
-The model is TikTok's dark UI: as little as possible.
+The model is the ChatGPT app: almost nothing on screen, and what is there is calm.
 
-- Black page, white type, gray for everything secondary. No cards, borders, separators, chips or floating buttons.
-- One accent, mint (`Colors.accent`), used for the primary button, your own chat bubbles and unread dots. Nothing else.
-- Buttons are small-radius rectangles with a label. Icons are plain, with no circle behind them.
-- System type. Bold only for names, numbers and titles.
-- No emoji in the interface. Streaks are a small flame and a number.
-- Chats: stories row, then rows with a message preview and an unread dot. Chat uses bubbles.
-- Profiles: centered avatar, name, one gray line, action buttons, bio, edge-to-edge story grid.
-- Discover: full-bleed For You feed with a right-hand action rail, and a flat Browse list.
+- Black page, white type, one gray for everything secondary. No cards, borders or separators.
+- Controls float: round glass buttons, a glass tab bar, a glass composer. Content scrolls under them. `Glass` is real Liquid Glass on iOS 26 and later, and a flat dark surface elsewhere.
+- Everything round is fully round. Primary buttons are white pills. Photos get a 20pt corner.
+- In a chat, their messages are plain text on the page and yours sit in a quiet mint-tinted bubble.
+- One accent, mint (`Colors.accent`), kept for things that are new or that send: unread dots, story rings, the send button.
+- System type, large and regular. Bold only for names and titles. No emoji in the interface.
 
 Tokens and rules live in `src/constants/theme.ts`.
 
+## Disappearing chats
+
+Chats work like Snapchat's. By default a message disappears once you have seen it and left the chat. The "..." button in a chat changes the rule for that conversation: after viewing, 24 hours after viewing, or never. Hold any message to keep it.
+
+A disappeared message only leaves your screen: the server keeps the whole conversation, so the friend still remembers it. What has disappeared is worked out on the device (`isGone` in `src/store/peek.ts`).
+
+## Photos and video
+
+- You to a friend: the camera and photo buttons in the composer send a photo or video. Photos are shrunk to at most 1440 px and sent as JPEG; a video sends one frame, since a friend cannot watch video or hear audio.
+- A friend to you: friends take and send their own snaps (see `agents/README.md`); they show in the thread and in their story.
+
 ## The cast
 
-The cast comes from the agents API (`GET /characters`); a new character is a folder in `agents/characters/` (see `agents/README.md`). The app shows first names, `age · home · AI` as the gray line, `tagline` as the bio, `does` under it on the profile, and `starters` as the chips in an empty chat.
+The cast comes from the agents API (`GET /characters`); a new character is a folder in `agents/characters/` (see `agents/README.md`). The app shows first names, `age · home` as the gray line, `tagline` as the bio, `does` under it on the profile, and `starters` in an empty chat and under "Ask" on the profile.
 
 ## How it talks to the agents
 
@@ -61,7 +71,7 @@ The server owns friends and chats. The device keeps:
 
 Characters answer on their own clock, like a person checking their phone: your last message says "Delivered" until they've read it (the server tracks what they've read), then "Read"; their typing dots show whenever they're actually writing to you, replies included and when they text first. Someone busy or asleep reads it later. They also text and snap first.
 
-Snaps: the camera or photo buttons in a chat (camera on devices only), an optional caption, then send. Photos are decoded at most 1440 px on the long edge and sent as JPEG at 0.7, a few hundred KB, which also drops their location metadata. Snaps from either side show in the thread with their caption; tap one for full screen. Stories are a friend's snaps to you from the last day, unseen first; the profile grid has every snap they've sent you.
+Stories are a friend's snaps to you from the last day, unseen first; the profile has every snap they've sent you.
 
 Streaks are worked out on the device: days in a row on which you both sent something.
 
@@ -81,3 +91,4 @@ Streaks are worked out on the device: days in a row on which you both sent somet
 
 - Users are an id on the device with no sign-in: whoever has an id can read that user's chats. Add sign-in before real users. Writes are rate-limited per address in the meantime.
 - Polling is fine for a handful of friends; push notifications (and a cheaper "anything new?" call) come next.
+- Photos and videos you send are referenced from the picker's cache, so in a chat set to keep messages they can go missing later. Copy them into app storage.

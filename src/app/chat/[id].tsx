@@ -1,22 +1,34 @@
 import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
-import { FlatList, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  FlatList,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Avatar } from '@/components/Avatar';
 import { Button } from '@/components/Button';
-import { CircleButton } from '@/components/CircleButton';
+import { Glass } from '@/components/Glass';
 import { Icon } from '@/components/Icon';
+import { IconButton } from '@/components/IconButton';
 import { Tap } from '@/components/Tap';
 import { TypingDots } from '@/components/TypingDots';
-import { Colors, Font, Gutter, inputReset, NavHeight, Type } from '@/constants/theme';
+import { Colors, Font, Gutter, inputReset, NavHeight, onPhoto, PhotoRadius, Type } from '@/constants/theme';
 import type { Character, ChatMessage } from '@/lib/api';
 import { haptic } from '@/lib/haptics';
-import { usePolling } from '@/lib/hooks';
+import { useNow, usePolling } from '@/lib/hooks';
+import { pickMedia, type Picked } from '@/lib/media';
 import { goBack } from '@/lib/nav';
-import { getSnap, type PreparedSnap } from '@/lib/snap';
-import { chatStatus, streakOf, useCharacter, usePeek, type Outgoing } from '@/store/peek';
+import { chatStatus, isGone, streakOf, useCharacter, usePeek, type Expiry, type Media, type Outgoing } from '@/store/peek';
 
 /** How often the open chat checks for new messages. */
 const POLL_MS = 3000;
@@ -26,10 +38,18 @@ const NONE: Outgoing[] = [];
 /** One row in the thread: a message from the server, or one of yours still on its way. */
 type Item = {
   key: string;
+  /** The server's id; unset while it's still sending. */
+  id?: number;
   mine: boolean;
   text: string | null;
-  image: string | null;
+  media: Media | null;
   out?: Outgoing;
+};
+
+export const EXPIRY_NOTE: Record<Expiry, string> = {
+  view: 'Chats disappear after you’ve seen them.',
+  day: 'Chats disappear 24 hours after you’ve seen them.',
+  keep: 'Chats are kept until you delete them.',
 };
 
 export default function ChatScreen() {
@@ -42,11 +62,16 @@ export default function ChatScreen() {
   const typing = usePeek((s) => s.typing[id]);
   const readThrough = usePeek((s) => s.readThrough[id]);
   const isFriend = usePeek((s) => s.friends.includes(id));
+  const expiry = usePeek((s) => s.expiry[id] ?? 'view');
+  const viewedAt = usePeek((s) => s.viewedAt);
+  const saved = usePeek((s) => s.saved);
+  const sentMedia = usePeek((s) => s.sentMedia);
   const send = usePeek((s) => s.send);
   const syncThread = usePeek((s) => s.syncThread);
   const markSeen = usePeek((s) => s.markSeen);
+  const leaveChat = usePeek((s) => s.leaveChat);
   const [draft, setDraft] = useState('');
-  const [snap, setSnap] = useState<PreparedSnap | null>(null);
+  const [staged, setStaged] = useState<Picked | null>(null);
   const [focused, setFocused] = useState(false);
 
   useFocusEffect(
@@ -72,18 +97,31 @@ export default function ChatScreen() {
     }, [id, markSeen, thread.length]), // eslint-disable-line react-hooks/exhaustive-deps
   );
 
-  // Inverted list: newest first.
+  // Closing the chat is what counts as having seen it: that is when messages start to disappear.
+  useEffect(() => () => leaveChat(id), [id, leaveChat]);
+
+  // Inverted list: newest first. Messages that have disappeared are still on the server, as the friend's memory.
+  const now = useNow(60_000); // a day-long rule runs out while the chat is open
   const data = useMemo<Item[]>(() => {
-    const sent = thread.map((m) => ({ key: String(m.id), mine: m.sender === 'user', text: m.text, image: m.image }));
-    const pending = outbox.map((o) => ({ key: o.key, mine: true, text: o.text ?? null, image: o.image?.uri ?? null, out: o }));
+    const rule = { expiry: { [id]: expiry }, viewedAt, saved };
+    const sent = thread
+      .filter((m) => !isGone(m, rule, id, now))
+      .map((m) => ({
+        key: String(m.id),
+        id: m.id,
+        mine: m.sender === 'user',
+        text: m.text,
+        media: sentMedia[m.id] ?? (m.image ? { kind: 'photo' as const, uri: m.image, aspect: 0 } : null),
+      }));
+    const pending = outbox.map((o) => ({ key: o.key, mine: true, text: o.text ?? null, media: o.media ?? null, out: o }));
     return [...sent, ...pending].reverse();
-  }, [thread, outbox]);
+  }, [id, thread, outbox, expiry, viewedAt, saved, sentMedia, now]);
 
   if (!character) {
     return (
       <View style={[styles.screen, styles.missing]}>
-        {loaded && <Text style={[Type.body, { color: Colors.text2 }]}>This person is not on Peek anymore.</Text>}
-        <CircleButton icon="back" label="Go back" onPress={goBack} />
+        {loaded && <Text style={Type.sub}>This person is not on Peek anymore.</Text>}
+        <IconButton icon="back" label="Go back" onPress={goBack} />
       </View>
     );
   }
@@ -91,47 +129,28 @@ export default function ChatScreen() {
   const c = character;
   const status = outbox.length ? null : chatStatus(thread, readThrough, typing);
   const streak = streakOf(thread);
-  const canSend = !!draft.trim() || !!snap;
+  const canSend = !!draft.trim() || !!staged?.attachment;
   const submit = (text = draft) => {
-    if (!text.trim() && !snap) return;
-    send(c.slug, { text, image: snap ?? undefined });
+    if (!text.trim() && !staged?.attachment) return;
+    send(c.slug, { text, media: staged?.media, attachment: staged?.attachment });
     setDraft('');
-    setSnap(null);
+    setStaged(null);
   };
   const attach = async (source: 'camera' | 'library') => {
     try {
-      const picked = await getSnap(source);
-      if (picked) setSnap(picked);
+      const picked = await pickMedia(source);
+      if (picked) setStaged(picked);
     } catch (e) {
       console.warn('[peek] could not use that photo', e);
     }
   };
-  const showStarters = !snap && outbox.length === 0 && !thread.some((m) => m.sender === 'user') && c.starters.length > 0;
+  const showStarters = !staged && !draft && outbox.length === 0 && !thread.some((m) => m.sender === 'user') && c.starters.length > 0;
   const openProfile = () => router.push({ pathname: '/persona/[id]', params: { id: c.slug } });
+  const openOptions = () => router.push({ pathname: '/chat-options/[id]', params: { id: c.slug } });
+  const headerHeight = insets.top + NavHeight;
 
   return (
-    <KeyboardAvoidingView style={[styles.screen, { paddingTop: insets.top }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <View style={styles.header}>
-        <CircleButton icon="back" label="Back" onPress={goBack} />
-        <Tap style={styles.who} onPress={openProfile} accessibilityLabel={`${c.first}'s profile`}>
-          <Avatar uri={c.avatar} size={36} />
-          <View style={{ flexShrink: 1 }}>
-            <Text style={Type.name} numberOfLines={1}>
-              {c.first}
-            </Text>
-            <Text style={[Type.sub, { fontSize: 12.5 }]} numberOfLines={1}>
-              {status?.kind === 'typing' ? 'Typing…' : c.home}
-            </Text>
-          </View>
-        </Tap>
-        {streak > 0 && (
-          <View style={styles.streak}>
-            <Icon name="flame" size={14} color={Colors.text2} />
-            <Text style={Type.sub}>{streak}</Text>
-          </View>
-        )}
-      </View>
-
+    <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <FlatList
         inverted
         data={data}
@@ -139,20 +158,56 @@ export default function ChatScreen() {
         showsVerticalScrollIndicator={false}
         keyboardDismissMode="interactive"
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={styles.list}
+        // Inverted: paddingBottom is the top of the conversation, under the floating header.
+        contentContainerStyle={[styles.list, { paddingBottom: headerHeight + 8 }]}
+        // A short conversation keeps the introduction at the top and the messages by the composer.
+        ListFooterComponentStyle={styles.introSlot}
         ListHeaderComponent={
           status?.kind === 'typing' ? (
             <Typing name={c.first} />
           ) : status ? (
-            <Text style={[Type.sub, styles.status]}>{status.kind === 'read' ? 'Read' : 'Delivered'}</Text>
+            <Text style={[Type.caption, styles.status]}>{status.kind === 'read' ? 'Read' : 'Delivered'}</Text>
           ) : undefined
         }
-        ListFooterComponent={<Intro character={c} isFriend={isFriend} />}
+        ListFooterComponent={<Intro character={c} expiry={expiry} isFriend={isFriend} />}
         renderItem={({ item, index }) => (
-          // In an inverted list, index + 1 is the item visually above.
-          <Row item={item} name={c.first} startsGroup={data[index + 1]?.mine !== item.mine} />
+          // In an inverted list, index + 1 is the message visually above.
+          <Bubble chatId={c.slug} item={item} startsGroup={data[index + 1]?.mine !== item.mine} />
         )}
       />
+
+      {/* The header floats; the conversation fades out underneath it. */}
+      <View style={[styles.header, { height: headerHeight + 24, paddingTop: insets.top }]} pointerEvents="box-none">
+        <LinearGradient
+          colors={['rgba(0,0,0,1)', 'rgba(0,0,0,1)', 'rgba(0,0,0,0)']}
+          locations={[0, headerHeight / (headerHeight + 24), 1]}
+          style={StyleSheet.absoluteFill}
+          pointerEvents="none"
+        />
+        <View style={styles.headerRow} pointerEvents="box-none">
+          <IconButton icon="back" label="Back" onPress={goBack} />
+          <Tap style={styles.who} onPress={openProfile} accessibilityLabel={`${c.first}'s profile`}>
+            <Avatar uri={c.avatar} size={32} />
+            <View style={{ flexShrink: 1 }}>
+              <View style={styles.nameRow}>
+                <Text style={[Type.name, { fontSize: 16 }]} numberOfLines={1}>
+                  {c.first}
+                </Text>
+                {streak > 0 && (
+                  <View style={styles.streak} accessibilityLabel={`${streak} day streak`}>
+                    <Icon name="flame" size={12} color={Colors.text2} />
+                    <Text style={[Type.caption, { fontSize: 12.5 }]}>{streak}</Text>
+                  </View>
+                )}
+              </View>
+              <Text style={[Type.caption, { fontSize: 12.5 }]} numberOfLines={1}>
+                {typing ? 'typing…' : c.home}
+              </Text>
+            </View>
+          </Tap>
+          <IconButton icon="more" label="Chat settings" onPress={openOptions} />
+        </View>
+      </View>
 
       {showStarters && (
         <ScrollView
@@ -163,203 +218,251 @@ export default function ChatScreen() {
           contentContainerStyle={styles.starters}>
           {c.starters.map((s) => (
             <Tap key={s} haptics="none" onPress={() => submit(s)} style={styles.starter}>
-              <Text style={[Type.sub, styles.starterText]}>{s}</Text>
+              <Text style={[Type.sub, { color: Colors.text }]}>{s}</Text>
             </Tap>
           ))}
         </ScrollView>
       )}
 
-      {snap && (
-        <View style={styles.attached}>
-          <Image source={{ uri: snap.uri }} style={styles.attachedPhoto} contentFit="cover" />
-          <Tap style={styles.attachedRemove} onPress={() => setSnap(null)} hitSlop={10} accessibilityLabel="Remove photo">
-            <Icon name="close" size={14} />
-          </Tap>
-        </View>
-      )}
-
-      <View style={[styles.composer, { paddingBottom: Math.max(insets.bottom, 8) }]}>
-        {/* Browsers have no camera to hand; the photo button opens their file picker. */}
-        {Platform.OS !== 'web' && (
-          <Tap style={styles.tool} onPress={() => attach('camera')} accessibilityLabel="Take a photo">
-            <Icon name="camera" size={24} color={Colors.text2} />
-          </Tap>
-        )}
-        <View style={styles.inputWrap}>
-          <TextInput
-            value={draft}
-            onChangeText={setDraft}
-            placeholder={snap ? 'Add a caption…' : 'Message…'}
-            placeholderTextColor={Colors.text3}
-            style={[styles.input, inputReset]}
-            // Web textareas swallow Return, so the composer is single-line there.
-            multiline={Platform.OS !== 'web'}
-            onSubmitEditing={() => submit()}
-            submitBehavior="submit"
-            returnKeyType="send"
-            keyboardAppearance="dark"
-          />
-          {!snap && (
-            <Tap style={styles.inlineTool} onPress={() => attach('library')} hitSlop={8} accessibilityLabel="Send a photo">
-              <Icon name="photo" size={21} color={Colors.text2} />
-            </Tap>
-          )}
-        </View>
-        <Tap
-          haptics="none"
-          disabled={!canSend}
-          onPress={() => submit()}
-          style={[styles.send, !canSend && styles.sendOff]}
-          accessibilityLabel="Send">
-          <Icon name="send" size={20} color={canSend ? Colors.onAccent : Colors.text3} />
-        </Tap>
+      <View style={[styles.composerWrap, { paddingBottom: Math.max(insets.bottom, 10) }]}>
+        <Glass style={styles.composer}>
+          {staged && <Staged media={staged.media} onRemove={() => setStaged(null)} />}
+          <View style={styles.inputRow}>
+            {/* Browsers have no camera to hand; the photo button opens their file picker. */}
+            {Platform.OS !== 'web' && (
+              <IconButton variant="plain" size={40} icon="camera" label="Take a photo or video" onPress={() => attach('camera')} />
+            )}
+            <TextInput
+              value={draft}
+              onChangeText={setDraft}
+              placeholder={staged ? 'Add a message' : `Message ${c.first}`}
+              placeholderTextColor={Colors.text3}
+              style={[styles.input, inputReset]}
+              // Web textareas swallow Return, so the composer is single-line there.
+              multiline={Platform.OS !== 'web'}
+              onSubmitEditing={() => submit()}
+              submitBehavior="submit"
+              returnKeyType="send"
+              keyboardAppearance="dark"
+            />
+            {canSend ? (
+              <Tap haptics="none" onPress={() => submit()} style={styles.send} accessibilityRole="button" accessibilityLabel="Send">
+                <Icon name="send" size={18} color={Colors.onAccent} />
+              </Tap>
+            ) : (
+              <IconButton variant="plain" size={40} icon="photo" label="Choose a photo or video" onPress={() => attach('library')} />
+            )}
+          </View>
+        </Glass>
       </View>
     </KeyboardAvoidingView>
   );
 }
 
-function Intro({ character: c, isFriend }: { character: Character; isFriend: boolean }) {
+function Intro({ character: c, expiry, isFriend }: { character: Character; expiry: Expiry; isFriend: boolean }) {
   const addFriend = usePeek((s) => s.addFriend);
   return (
     <View style={styles.intro}>
-      <Avatar uri={c.avatar} size={80} />
-      <Text style={[Type.h1, { fontSize: 20, marginTop: 10 }]}>{c.first}</Text>
+      <Avatar uri={c.avatar} size={96} />
+      <Text style={[Type.title, { marginTop: 14 }]}>{c.first}</Text>
       <Text style={Type.sub}>
         {c.age} · {c.home}
       </Text>
       {!isFriend && <Button title="Add friend" size="small" haptics="none" onPress={() => addFriend(c.slug)} style={{ marginTop: 14 }} />}
+      <Text style={[Type.caption, styles.introNote]}>{EXPIRY_NOTE[expiry]}</Text>
     </View>
   );
 }
 
-function Row({ item, name, startsGroup }: { item: Item; name: string; startsGroup: boolean }) {
+/** One message. Theirs is plain text on the page; yours sits in a tinted bubble. Photos and videos are tiles. */
+function Bubble({ chatId, item, startsGroup }: { chatId: string; item: Item; startsGroup: boolean }) {
+  const toggleSaved = usePeek((s) => s.toggleSaved);
   const retry = usePeek((s) => s.retry);
   const discard = usePeek((s) => s.discard);
-  const { id } = useLocalSearchParams<{ id: string }>();
-  const out = item.out;
+  const isSaved = usePeek((s) => item.id !== undefined && !!s.saved[item.id]);
+  const { mine, media, out, id } = item;
   return (
-    <View style={[{ marginTop: startsGroup ? 10 : 3 }, out?.status === 'sending' && styles.sending]}>
-      {item.image ? <Snap item={item} name={name} /> : <Bubble mine={item.mine} text={item.text ?? ''} />}
+    <Tap
+      feedback="none"
+      haptics="none"
+      delayLongPress={260}
+      onLongPress={
+        id === undefined
+          ? undefined
+          : () => {
+              haptic.grab();
+              toggleSaved(id);
+            }
+      }
+      onPress={media ? () => router.push({ pathname: '/media/[id]', params: { id: chatId, m: item.key } }) : undefined}
+      accessibilityHint={id === undefined ? undefined : 'Hold to keep this message'}
+      style={[
+        styles.message,
+        mine ? styles.mine : styles.theirs,
+        { marginTop: startsGroup ? 22 : mine ? 6 : 12 },
+        out?.status === 'sending' && styles.sending,
+      ]}>
+      {media && <Tile media={media} />}
+      {!!item.text &&
+        (mine ? (
+          <View style={styles.bubble}>
+            <Text style={[Type.body, { color: Colors.bubbleText }]}>{item.text}</Text>
+          </View>
+        ) : (
+          <Text style={Type.body}>{item.text}</Text>
+        ))}
       {out?.status === 'failed' && (
         <View style={styles.failed}>
-          <Tap onPress={() => retry(id, out.key)} accessibilityLabel="Retry" hitSlop={6}>
+          <Tap onPress={() => retry(chatId, out.key)} accessibilityLabel="Retry" hitSlop={6}>
             <Text style={Type.sub}>
               Not sent. <Text style={styles.failedAction}>Tap to retry</Text>
             </Text>
           </Tap>
-          <Tap onPress={() => discard(id, out.key)} accessibilityLabel="Delete" hitSlop={6}>
+          <Tap onPress={() => discard(chatId, out.key)} accessibilityLabel="Delete" hitSlop={6}>
             <Text style={[Type.sub, styles.failedAction]}>Delete</Text>
           </Tap>
         </View>
+      )}
+      {isSaved && (
+        <View style={styles.saved}>
+          <Icon name="bookmark" size={10} color={Colors.text3} />
+          <Text style={[Type.caption, { fontSize: 12, color: Colors.text3 }]}>Kept</Text>
+        </View>
+      )}
+    </Tap>
+  );
+}
+
+/** Each friend photo's shape once it has loaded, so it keeps it when the list re-renders. */
+const aspects = new Map<string, number>();
+
+/** A photo, or a video's still frame with a play mark, at the media's own shape. */
+function Tile({ media }: { media: Media }) {
+  const { width: screen } = useWindowDimensions();
+  const still = media.kind === 'photo' ? media.uri : media.poster;
+  // A friend's photo has no known shape until it loads (aspect 0); remember it once it does.
+  const [loaded, setLoaded] = useState(() => (still ? aspects.get(still) : undefined));
+  const aspect = media.aspect || loaded || 3 / 4;
+  const width = Math.min(280, Math.round(screen * 0.66));
+  const height = Math.round(width / Math.min(1.6, Math.max(0.66, aspect)));
+  return (
+    <View style={[styles.tile, { width, height }]} accessibilityLabel={media.kind === 'photo' ? 'Photo' : 'Video'}>
+      {/* Shown until the picture arrives; a friend's photo can take a few seconds. */}
+      {media.kind === 'photo' && <TypingDots color={Colors.text3} />}
+      {still && (
+        <Image
+          source={{ uri: still }}
+          style={StyleSheet.absoluteFill}
+          contentFit="cover"
+          transition={200}
+          onLoad={({ source }) => {
+            if (media.aspect || !source.width || !source.height) return;
+            aspects.set(still, source.width / source.height);
+            setLoaded(source.width / source.height);
+          }}
+        />
+      )}
+      {media.kind === 'video' && (
+        <>
+          <View style={styles.play}>
+            <Icon name="play" size={20} />
+          </View>
+          {!!media.duration && <Text style={[Type.caption, styles.duration, onPhoto]}>{clock(media.duration)}</Text>}
+        </>
       )}
     </View>
   );
 }
 
-/** One text in a bubble: yours on the right in the accent, theirs on the left in gray. */
-function Bubble({ mine, text, style }: { mine: boolean; text: string; style?: object }) {
+/** What you are about to send, sitting in the composer until you send or remove it. */
+function Staged({ media, onRemove }: { media: Media; onRemove: () => void }) {
+  const still = media.kind === 'photo' ? media.uri : media.poster;
   return (
-    <View style={[styles.bubble, mine ? styles.mine : styles.theirs, style]}>
-      <Text style={[Type.body, mine && { color: Colors.onAccent }]} selectable>
-        {text}
-      </Text>
-    </View>
-  );
-}
-
-/** Each photo's shape once it has loaded, so it keeps it when the list re-renders. */
-const aspects = new Map<string, number>();
-/** Snaps keep their own shape, between a tall phone photo and a wide one. */
-const clampAspect = (a: number) => Math.min(4 / 3, Math.max(9 / 16, a));
-
-/** A snap: the photo, with its caption under it as a text from the same side. Tap for full screen. */
-function Snap({ item, name }: { item: Item; name: string }) {
-  const uri = item.image!;
-  const [aspect, setAspect] = useState(() => aspects.get(uri) ?? 3 / 4);
-  // Photos still uploading only exist on this device; open them once they've landed.
-  const open = item.out
-    ? undefined
-    : () => router.push({ pathname: '/photo', params: { uri, caption: item.text ?? '', from: item.mine ? 'You' : name } });
-  return (
-    <View style={item.mine ? styles.right : styles.left}>
-      <Tap onPress={open} disabled={!open} accessibilityLabel={item.mine ? 'Your snap' : `Snap from ${name}`}>
-        <Image
-          source={{ uri }}
-          style={[styles.snap, { aspectRatio: aspect, width: aspect > 1 ? 260 : 220 }]}
-          contentFit="cover"
-          transition={150}
-          onLoad={({ source }) => {
-            if (!source.width || !source.height) return;
-            const a = clampAspect(source.width / source.height);
-            aspects.set(uri, a);
-            setAspect(a);
-          }}
-        />
+    <View style={styles.staged}>
+      <View style={styles.stagedTile}>
+        {still && <Image source={{ uri: still }} style={StyleSheet.absoluteFill} contentFit="cover" />}
+        {media.kind === 'video' && <Icon name="play" size={18} />}
+      </View>
+      <Tap onPress={onRemove} hitSlop={10} style={styles.unstage} accessibilityRole="button" accessibilityLabel="Remove attachment">
+        <Icon name="close" size={10} color="#000000" />
       </Tap>
-      {!!item.text && <Bubble mine={item.mine} text={item.text} style={styles.caption} />}
     </View>
   );
 }
 
 function Typing({ name }: { name: string }) {
   return (
-    <View style={[styles.bubble, styles.theirs, styles.typing]} accessibilityLabel={`${name} is typing`}>
+    <View style={styles.typing} accessibilityLabel={`${name} is typing`}>
       <TypingDots color={Colors.text2} />
     </View>
   );
 }
 
+function clock(ms: number) {
+  const s = Math.round(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
   missing: { alignItems: 'center', justifyContent: 'center', gap: 16 },
-  header: { height: NavHeight, flexDirection: 'row', alignItems: 'center', gap: 4, paddingLeft: 4, paddingRight: Gutter },
-  who: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  streak: { flexDirection: 'row', alignItems: 'center', gap: 3 },
-  list: { paddingTop: 12, paddingBottom: 8, paddingHorizontal: Gutter - 4 },
-  intro: { alignItems: 'center', gap: 2, paddingTop: 28, paddingBottom: 20 },
-  bubble: { maxWidth: '78%', paddingHorizontal: 14, paddingVertical: 9, borderRadius: 20 },
-  mine: { alignSelf: 'flex-end', backgroundColor: Colors.accent },
-  theirs: { alignSelf: 'flex-start', backgroundColor: Colors.fillHi },
-  left: { alignItems: 'flex-start' },
-  right: { alignItems: 'flex-end' },
-  snap: { borderRadius: 16, backgroundColor: Colors.fill },
-  caption: { marginTop: 3 },
+
+  header: { position: 'absolute', top: 0, left: 0, right: 0 },
+  headerRow: { height: NavHeight, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16 },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  streak: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  who: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: 8 },
+
+  list: { flexGrow: 1, paddingTop: 12, paddingHorizontal: Gutter },
+  introSlot: { marginTop: 'auto' },
+  intro: { alignItems: 'center', gap: 3, paddingTop: 20, paddingBottom: 28 },
+  introNote: { color: Colors.text3, textAlign: 'center', marginTop: 10, maxWidth: 260, lineHeight: 18 },
+
+  message: { gap: 10 },
+  mine: { alignSelf: 'flex-end', alignItems: 'flex-end', maxWidth: '80%' },
+  theirs: { alignSelf: 'flex-start', alignItems: 'flex-start', maxWidth: '88%' },
+  bubble: { backgroundColor: Colors.bubble, borderRadius: 22, paddingHorizontal: 16, paddingVertical: 10 },
+  saved: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  tile: { borderRadius: PhotoRadius, backgroundColor: Colors.surface, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
+  play: { width: 52, height: 52, borderRadius: 26, backgroundColor: Colors.scrim, alignItems: 'center', justifyContent: 'center', paddingLeft: 3 },
+  duration: { position: 'absolute', right: 12, bottom: 10, color: Colors.text, fontWeight: '600' },
+  typing: { alignSelf: 'flex-start', marginTop: 20, height: 24, justifyContent: 'center' },
+  status: { alignSelf: 'flex-end', paddingTop: 6, color: Colors.text3 },
   sending: { opacity: 0.55 },
-  typing: { marginTop: 10, paddingVertical: 14 },
-  status: { alignSelf: 'flex-end', fontSize: 12.5, paddingTop: 6, paddingRight: 4 },
-  failed: { flexDirection: 'row', justifyContent: 'flex-end', gap: 14, paddingTop: 4, paddingRight: 4 },
+  failed: { flexDirection: 'row', gap: 14, paddingTop: 2 },
   failedAction: { color: Colors.text, fontWeight: '600' },
+
   startersWrap: { flexGrow: 0 },
-  starters: { paddingHorizontal: Gutter - 4, gap: 8, paddingVertical: 8 },
-  starter: { height: 36, paddingHorizontal: 14, borderRadius: 18, backgroundColor: Colors.fill, justifyContent: 'center' },
-  starterText: { color: Colors.text, fontSize: 14.5 },
-  attached: { alignSelf: 'flex-start', marginLeft: Gutter - 4, marginTop: 8 },
-  attachedPhoto: { width: 72, height: 96, borderRadius: 10, backgroundColor: Colors.fill },
-  attachedRemove: {
+  starters: { paddingHorizontal: 12, gap: 8, paddingTop: 8 },
+  starter: { height: 40, paddingHorizontal: 16, borderRadius: 20, backgroundColor: Colors.surface, justifyContent: 'center' },
+
+  composerWrap: { paddingHorizontal: 12, paddingTop: 10 },
+  composer: { borderRadius: 26, padding: 6 },
+  inputRow: { flexDirection: 'row', alignItems: 'flex-end' },
+  input: {
+    flex: 1,
+    fontFamily: Font,
+    color: Colors.text,
+    fontSize: 17,
+    letterSpacing: -0.35,
+    minHeight: 40,
+    maxHeight: 132,
+    paddingTop: 9,
+    paddingBottom: 9,
+    paddingHorizontal: 4,
+  },
+  send: { width: 40, height: 40, borderRadius: 20, backgroundColor: Colors.accent, alignItems: 'center', justifyContent: 'center' },
+  staged: { alignSelf: 'flex-start', margin: 6, marginBottom: 4 },
+  stagedTile: { width: 72, height: 72, borderRadius: 14, backgroundColor: Colors.surfaceHi, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
+  unstage: {
     position: 'absolute',
-    top: 4,
-    right: 4,
+    top: -6,
+    right: -6,
     width: 22,
     height: 22,
     borderRadius: 11,
-    backgroundColor: Colors.scrim,
+    backgroundColor: Colors.text,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingHorizontal: Gutter - 4, paddingTop: 8 },
-  tool: { width: 32, height: 40, alignItems: 'center', justifyContent: 'center' },
-  inputWrap: {
-    flex: 1,
-    minHeight: 40,
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    backgroundColor: Colors.fill,
-    borderRadius: 20,
-    paddingLeft: 16,
-    paddingRight: 6,
-  },
-  input: { flex: 1, fontFamily: Font, color: Colors.text, fontSize: 16, letterSpacing: -0.2, maxHeight: 120, paddingVertical: 9 },
-  inlineTool: { width: 32, height: 40, alignItems: 'center', justifyContent: 'center' },
-  send: { width: 40, height: 40, borderRadius: 20, backgroundColor: Colors.accent, alignItems: 'center', justifyContent: 'center' },
-  sendOff: { backgroundColor: Colors.fill },
 });

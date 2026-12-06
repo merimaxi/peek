@@ -7,14 +7,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Avatar } from '@/components/Avatar';
 import { Button } from '@/components/Button';
-import { Icon, type IconName } from '@/components/Icon';
+import { Glass } from '@/components/Glass';
+import { Icon } from '@/components/Icon';
+import { IconButton } from '@/components/IconButton';
 import { Tap } from '@/components/Tap';
-import { Colors, Font, Gutter, inputReset, NavHeight, Type } from '@/constants/theme';
+import { Colors, Font, Gutter, inputReset, NavHeight, onPhoto, TabBarSpace, Type } from '@/constants/theme';
 import type { Character } from '@/lib/api';
 import { storyOf, usePeek } from '@/store/peek';
 
-type Mode = 'For You' | 'Browse';
-const MODES: Mode[] = ['For You', 'Browse'];
+type Mode = 'For you' | 'Browse';
+const MODES: Mode[] = ['For you', 'Browse'];
 
 const openProfile = (id: string) => router.push({ pathname: '/persona/[id]', params: { id } });
 const openChat = (id: string) => router.push({ pathname: '/chat/[id]', params: { id } });
@@ -23,44 +25,50 @@ const openStory = (id: string) => router.push({ pathname: '/story/[id]', params:
 export default function DiscoverScreen() {
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ mode?: string }>();
-  // The mode lives in the route, so search and add-friend buttons elsewhere can link straight into Browse.
-  const mode: Mode = params.mode === 'browse' ? 'Browse' : 'For You';
+  // The mode lives in the route, so the add-friend buttons elsewhere can link straight into Browse.
+  const mode: Mode = params.mode === 'browse' ? 'Browse' : 'For you';
   const setMode = (m: Mode) => router.setParams({ mode: m === 'Browse' ? 'browse' : 'foryou' });
 
   return (
     <View style={styles.screen}>
-      {mode === 'For You' ? <Feed /> : <Browse topInset={insets.top + NavHeight} />}
+      {mode === 'For you' ? <Feed /> : <Browse topInset={insets.top + NavHeight + 8} />}
 
-      {/* Text tabs float over the feed and sit on black in Browse. */}
-      <View style={[styles.tabs, { paddingTop: insets.top }, mode === 'Browse' && { backgroundColor: Colors.bg }]} pointerEvents="box-none">
-        <View style={styles.tabsRow}>
-          {MODES.map((m) => {
-            const active = m === mode;
-            return (
-              <Tap key={m} feedback="none" haptics="select" onPress={() => setMode(m)} style={styles.tab} accessibilityRole="tab" accessibilityState={{ selected: active }}>
-                <Text style={[Type.nav, styles.tabText, !active && styles.tabTextOff]}>{m}</Text>
-                <View style={[styles.underline, !active && { opacity: 0 }]} />
-              </Tap>
-            );
-          })}
-        </View>
-        {mode === 'For You' && (
-          <Tap style={styles.searchBtn} hitSlop={10} onPress={() => setMode('Browse')} accessibilityLabel="Search">
-            <Icon name="search" size={24} />
-          </Tap>
+      {/* One glass switch floats over both modes. */}
+      <View style={[styles.top, { paddingTop: insets.top }]} pointerEvents="box-none">
+        {mode === 'Browse' && (
+          <LinearGradient colors={['rgba(0,0,0,1)', 'rgba(0,0,0,0.9)', 'rgba(0,0,0,0)']} locations={[0, 0.7, 1]} style={StyleSheet.absoluteFill} pointerEvents="none" />
         )}
+        <View style={styles.topRow} pointerEvents="box-none">
+          <Glass style={styles.switch}>
+            {MODES.map((m) => {
+              const active = m === mode;
+              return (
+                <Tap
+                  key={m}
+                  feedback="none"
+                  haptics="select"
+                  onPress={() => setMode(m)}
+                  style={[styles.switchItem, active && styles.switchOn]}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: active }}>
+                  <Text style={[Type.button, { fontSize: 15 }, !active && { color: Colors.text2, fontWeight: '500' }]}>{m}</Text>
+                </Tap>
+              );
+            })}
+          </Glass>
+        </View>
       </View>
     </View>
   );
 }
 
-/* ───────────────────────── For You: one person per screen ───────────────────────── */
+/* ───────────────────────── For you: one person per screen ───────────────────────── */
 
 function Feed() {
   const [height, setHeight] = useState(0);
   const characters = usePeek((s) => s.characters);
   return (
-    <View style={styles.feed} onLayout={(e) => setHeight(e.nativeEvent.layout.height)}>
+    <View style={styles.screen} onLayout={(e) => setHeight(e.nativeEvent.layout.height)}>
       {characters.length === 0 && <Unavailable />}
       {height > 0 && (
         <FlatList
@@ -81,6 +89,7 @@ function Feed() {
 }
 
 function FeedPage({ character: c, height }: { character: Character; height: number }) {
+  const insets = useSafeAreaInsets();
   const added = usePeek((s) => s.friends.includes(c.slug));
   const hasStory = usePeek((s) => storyOf(s.threads[c.slug]).length > 0);
   const addFriend = usePeek((s) => s.addFriend);
@@ -88,44 +97,30 @@ function FeedPage({ character: c, height }: { character: Character; height: numb
   return (
     <View style={{ height }}>
       <Image source={{ uri: c.photo }} style={StyleSheet.absoluteFill} contentFit="cover" contentPosition="top" transition={150} />
-      <LinearGradient colors={['rgba(0,0,0,0.5)', 'rgba(0,0,0,0)']} style={styles.scrimTop} />
-      <LinearGradient colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.55)', 'rgba(0,0,0,0.88)']} locations={[0, 0.5, 1]} style={styles.scrimBottom} />
+      <LinearGradient colors={['rgba(0,0,0,0.45)', 'rgba(0,0,0,0)']} style={styles.scrimTop} pointerEvents="none" />
+      <LinearGradient colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.6)', 'rgba(0,0,0,0.94)']} locations={[0, 0.45, 1]} style={styles.scrimBottom} pointerEvents="none" />
 
-      <View style={styles.rail}>
-        <Tap haptics={added ? 'tap' : 'none'} onPress={() => (added ? openProfile(c.slug) : addFriend(c.slug))} accessibilityLabel={added ? `${c.first}'s profile` : `Add ${c.first}`}>
-          <View style={styles.railAvatar}>
-            <Avatar uri={c.avatar} size={46} />
-          </View>
-          <View style={[styles.railPlus, added && { backgroundColor: Colors.text }]}>
-            <Icon name={added ? 'check' : 'add'} size={13} color={Colors.onAccent} />
-          </View>
+      <View style={[styles.caption, { paddingBottom: insets.bottom + TabBarSpace }]}>
+        <Tap onPress={() => openProfile(c.slug)} style={{ alignSelf: 'flex-start' }} accessibilityLabel={`${c.first}'s profile`}>
+          <Text style={[Type.large, onPhoto]}>{c.first}</Text>
+          <Text style={[Type.sub, onPhoto, { color: 'rgba(255,255,255,0.78)' }]}>
+            {c.age} · {c.home}
+          </Text>
         </Tap>
-        <RailAction icon="chat" label="Chat" onPress={() => openChat(c.slug)} />
-        {hasStory && <RailAction icon="play" label="Story" onPress={() => openStory(c.slug)} />}
-        <RailAction icon="share" label="Share" onPress={() => Share.share({ message: `Meet ${c.first} on Peek. ${c.tagline}` })} />
-      </View>
-
-      <View style={styles.caption}>
-        <Tap onPress={() => openProfile(c.slug)} style={{ alignSelf: 'flex-start' }}>
-          <Text style={[Type.name, styles.captionName, styles.shadow]}>{c.first}</Text>
-        </Tap>
-        <Text style={[Type.sub, styles.captionRole, styles.shadow]} numberOfLines={1}>
-          {c.age} · {c.home}
-        </Text>
-        <Text style={[Type.body, styles.captionBio, styles.shadow]} numberOfLines={2}>
+        <Text style={[Type.body, onPhoto, { marginTop: 8 }]} numberOfLines={2}>
           {c.tagline}
         </Text>
+        <View style={styles.actions}>
+          {added ? (
+            <Button title="Message" onPress={() => openChat(c.slug)} style={{ flex: 1 }} />
+          ) : (
+            <Button title="Add friend" haptics="none" onPress={() => addFriend(c.slug)} style={{ flex: 1 }} />
+          )}
+          {hasStory && <IconButton icon="play" label="Story" size={50} onPress={() => openStory(c.slug)} />}
+          <IconButton icon="share" label="Share" size={50} onPress={() => Share.share({ message: `Meet ${c.first} on Peek. ${c.tagline}` })} />
+        </View>
       </View>
     </View>
-  );
-}
-
-function RailAction({ icon, label, onPress }: { icon: IconName; label: string; onPress?: () => void }) {
-  return (
-    <Tap onPress={onPress} style={styles.railAction} hitSlop={6} accessibilityLabel={label}>
-      <Icon name={icon} size={30} />
-      <Text style={[Type.tab, styles.railLabel, styles.shadow]}>{label}</Text>
-    </Tap>
   );
 }
 
@@ -143,9 +138,10 @@ function Unavailable() {
   );
 }
 
-/* ───────────────────────── Browse: search and a flat list ───────────────────────── */
+/* ───────────────────────── Browse: search and add ───────────────────────── */
 
 function Browse({ topInset }: { topInset: number }) {
+  const insets = useSafeAreaInsets();
   const [query, setQuery] = useState('');
   const characters = usePeek((s) => s.characters);
 
@@ -156,13 +152,12 @@ function Browse({ topInset }: { topInset: number }) {
 
   return (
     <ScrollView
-      style={{ marginTop: topInset }}
-      contentContainerStyle={{ paddingBottom: 24 }}
+      contentContainerStyle={{ paddingTop: topInset, paddingBottom: insets.bottom + TabBarSpace }}
       showsVerticalScrollIndicator={false}
       keyboardDismissMode="on-drag"
       keyboardShouldPersistTaps="handled">
       <View style={styles.search}>
-        <Icon name="search" size={18} color={Colors.text2} />
+        <Icon name="search" size={17} color={Colors.text2} />
         <TextInput
           value={query}
           onChangeText={setQuery}
@@ -172,8 +167,10 @@ function Browse({ topInset }: { topInset: number }) {
           returnKeyType="search"
           autoCorrect={false}
           keyboardAppearance="dark"
+          clearButtonMode="while-editing"
         />
       </View>
+      <View style={{ height: 12 }} />
 
       {results.map((c) => (
         <PersonRow key={c.slug} character={c} />
@@ -189,7 +186,7 @@ function PersonRow({ character: c }: { character: Character }) {
   const addFriend = usePeek((s) => s.addFriend);
   return (
     <Tap feedback="row" style={styles.row} onPress={() => openProfile(c.slug)} accessibilityLabel={c.first}>
-      <Avatar uri={c.avatar} size={48} />
+      <Avatar uri={c.avatar} size={56} />
       <View style={styles.rowBody}>
         <Text style={Type.name} numberOfLines={1}>
           {c.first}
@@ -209,56 +206,31 @@ function PersonRow({ character: c }: { character: Character }) {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
-  feed: { flex: 1, backgroundColor: Colors.bg },
 
-  tabs: { position: 'absolute', top: 0, left: 0, right: 0 },
-  tabsRow: { height: NavHeight, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 22 },
-  tab: { alignItems: 'center', gap: 5, paddingTop: 7 },
-  tabText: { fontSize: 16.5, fontWeight: '700', textShadowColor: 'rgba(0,0,0,0.35)', textShadowRadius: 4 },
-  tabTextOff: { color: 'rgba(255,255,255,0.62)', fontWeight: '600' },
-  underline: { width: 26, height: 2.5, borderRadius: 2, backgroundColor: Colors.text },
-  searchBtn: { position: 'absolute', right: Gutter, bottom: 0, height: NavHeight, justifyContent: 'center' },
+  top: { position: 'absolute', top: 0, left: 0, right: 0, paddingBottom: 20 },
+  topRow: { height: NavHeight, alignItems: 'center', justifyContent: 'center' },
+  switch: { flexDirection: 'row', height: 44, borderRadius: 22, padding: 4, gap: 2 },
+  switchItem: { height: 36, borderRadius: 18, paddingHorizontal: 18, alignItems: 'center', justifyContent: 'center' },
+  switchOn: { backgroundColor: 'rgba(255,255,255,0.14)' },
 
-  scrimTop: { position: 'absolute', top: 0, left: 0, right: 0, height: 150 },
-  scrimBottom: { position: 'absolute', bottom: 0, left: 0, right: 0, height: '48%' },
-  shadow: { textShadowColor: 'rgba(0,0,0,0.45)', textShadowRadius: 6, textShadowOffset: { width: 0, height: 1 } },
-
-  rail: { position: 'absolute', right: 10, bottom: 22, alignItems: 'center', gap: 20 },
-  railAvatar: { borderWidth: 1.5, borderColor: Colors.text, borderRadius: 26, marginBottom: 9 },
-  railPlus: {
-    position: 'absolute',
-    bottom: 0,
-    alignSelf: 'center',
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: Colors.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  railAction: { alignItems: 'center', gap: 3 },
-  railLabel: { fontSize: 12, fontWeight: '600' },
-
-  caption: { position: 'absolute', left: Gutter, right: 84, bottom: 20, gap: 3 },
-  captionName: { fontSize: 17, fontWeight: '700' },
-  captionRole: { color: 'rgba(255,255,255,0.8)' },
-  captionBio: { fontSize: 15, marginTop: 3 },
+  scrimTop: { position: 'absolute', top: 0, left: 0, right: 0, height: 160 },
+  scrimBottom: { position: 'absolute', bottom: 0, left: 0, right: 0, height: '56%' },
+  caption: { position: 'absolute', left: Gutter, right: Gutter, bottom: 0 },
+  actions: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 18 },
 
   search: {
-    height: 40,
-    marginHorizontal: Gutter,
-    marginTop: 6,
-    marginBottom: 8,
-    borderRadius: 8,
-    backgroundColor: Colors.fill,
+    height: 46,
+    marginHorizontal: 16,
+    borderRadius: 23,
+    backgroundColor: Colors.surface,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 12,
+    paddingHorizontal: 16,
   },
-  searchInput: { flex: 1, height: '100%', fontFamily: Font, color: Colors.text, fontSize: 16, letterSpacing: -0.2 },
+  searchInput: { flex: 1, height: '100%', fontFamily: Font, color: Colors.text, fontSize: 17, letterSpacing: -0.35 },
   unavailable: { alignItems: 'center', paddingTop: 160 },
-  row: { height: 68, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: Gutter },
-  rowBody: { flex: 1, gap: 2 },
-  none: { textAlign: 'center', paddingTop: 40 },
+  row: { height: 78, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: Gutter },
+  rowBody: { flex: 1, gap: 3 },
+  none: { textAlign: 'center', paddingTop: 48 },
 });
